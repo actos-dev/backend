@@ -352,6 +352,24 @@ pub async fn is_member(pool: &PgPool, community_id: i64, actor_id: i64) -> Resul
     is_member_in(pool, community_id, actor_id).await
 }
 
+/// Return the listed communities in which the actor is a member.
+///
+/// # Errors
+/// Returns a database error if the lookup fails.
+pub async fn memberships_for(pool: &PgPool, actor_id: i64, ids: &[i64]) -> Result<Vec<i64>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    Ok(sqlx::query_scalar!(
+        "SELECT community_id FROM community_members WHERE actor_id = $1 AND community_id = ANY($2::bigint[])",
+        actor_id,
+        ids,
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
 /// Topluluk adını iç kimliğe çevirir; yoksa [`Error::NotFound`].
 ///
 /// [`resolve_community_id_in`]'in havuz üzerinden çalışan, `pub` hâli.

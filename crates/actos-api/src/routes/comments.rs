@@ -39,8 +39,7 @@ use crate::{
     openapi::{Forbidden, Gone, NotFound, RateLimited, Unauthorized, ValidationFailed},
     routes::actors::{decode_cursor, decode_cursor_with, parse_limit},
     routes::posts::{
-        CREATE_CONTENT_BODY_LIMIT, content_summary, content_summary_with_body_html,
-        content_summary_with_optional_body_html, decode_content_id, extract_content_payload,
+        CREATE_CONTENT_BODY_LIMIT, ContentDetails, decode_content_id, extract_content_payload,
     },
     state::AppState,
 };
@@ -137,21 +136,27 @@ fn parse_body_html(raw: Option<String>, headers: &HeaderMap) -> Result<bool, Api
 /// `list_comments` dokümanı).
 fn comment_node(
     node: &core_comment::CommentNode,
-    id_codec: &actos_core::id::IdCodec,
+    details: &ContentDetails<'_>,
     include_body_html: bool,
 ) -> Result<CommentNodeResponse, Error> {
     Ok(CommentNodeResponse {
-        content: content_summary_with_optional_body_html(
-            &node.content,
-            id_codec,
-            include_body_html,
-        )?,
+        content: details.summary(&node.content, include_body_html)?,
         replies: node
             .replies
             .iter()
-            .map(|child| comment_node(child, id_codec, include_body_html))
+            .map(|child| comment_node(child, details, include_body_html))
             .collect::<Result<Vec<_>, Error>>()?,
     })
+}
+
+fn collect_comment_contents<'a>(
+    nodes: &'a [core_comment::CommentNode],
+    contents: &mut Vec<&'a actos_core::content::Content>,
+) {
+    for node in nodes {
+        contents.push(&node.content);
+        collect_comment_contents(&node.replies, contents);
+    }
 }
 
 // --- Handler'lar -----------------------------------------------------------
@@ -250,16 +255,10 @@ async fn create_comment(
     .await
     .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
-    let ekler = actos_core::attachment::list_for_content(state.db(), content.id)
-        .await
+    let details = ContentDetails::load(&state, [&content], &headers).await?;
+    let summary = details
+        .summary(&content, false)
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
-
-    let summary = crate::routes::posts::content_summary_with(
-        &content,
-        state.id_codec(),
-        Some((&ekler, state.storage())),
-    )
-    .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     let location = format!("/comments/{}", summary.id);
     let mut response = (StatusCode::CREATED, Json(summary)).into_response();
@@ -386,10 +385,13 @@ async fn list_comments(
     .await
     .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
+    let mut contents = Vec::new();
+    collect_comment_contents(&page.items, &mut contents);
+    let details = ContentDetails::load(&state, contents, &headers).await?;
     let comments = page
         .items
         .iter()
-        .map(|node| comment_node(node, state.id_codec(), include_body_html))
+        .map(|node| comment_node(node, &details, include_body_html))
         .collect::<Result<Vec<_>, Error>>()
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
@@ -448,21 +450,19 @@ async fn get_comment(
         .await
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
-    let ekler = actos_core::attachment::list_for_content(state.db(), comment_id)
-        .await
+    let details = ContentDetails::load(
+        &state,
+        std::iter::once(&comment).chain(&ancestors),
+        &headers,
+    )
+    .await?;
+    let comment = details
+        .summary(&comment, true)
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
-
-    // Tekil uç: `body_html` her zaman hesaplanır (bkz.
-    // `actos_types::content::ContentSummary::body_html` "Nerede dolu
-    // döner"). `ancestors` bilerek dışarıda bırakılıyor — bunlar
-    // breadcrumb'ın kalan zinciri, uç doğrudan bunlar için çekilmiyor.
-    let comment =
-        content_summary_with_body_html(&comment, state.id_codec(), Some((&ekler, state.storage())))
-            .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     let ancestors = ancestors
         .iter()
-        .map(|content| content_summary(content, state.id_codec()))
+        .map(|content| details.summary(content, false))
         .collect::<Result<Vec<_>, Error>>()
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
@@ -481,7 +481,7 @@ async fn get_comment(
     ),
     request_body = UpdateCommentRequest,
     responses(
-        (status = 200, description = "Updated comment", body = ContentSummary),
+        (status = 200, description = "Updated comment with attachments and rendered HTML", body = ContentSummary),
         Unauthorized,
         Forbidden,
         NotFound,
@@ -514,7 +514,9 @@ async fn update_comment(
     .await
     .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
-    let summary = content_summary(&content, state.id_codec())
+    let details = ContentDetails::load(&state, [&content], &headers).await?;
+    let summary = details
+        .summary(&content, true)
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     Ok(Json(summary))
@@ -604,16 +606,14 @@ async fn list_actor_comments(
     let selected_fields = fields::parse_fields(query.fields.as_deref());
     let include_body_html = fields::wants_body_html(selected_fields.as_deref());
 
+    let details = ContentDetails::load(&state, &page.items, &headers).await?;
     let comments = page
         .items
         .iter()
         .map(|content| {
-            let summary = content_summary_with_optional_body_html(
-                content,
-                state.id_codec(),
-                include_body_html,
-            )
-            .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+            let summary = details
+                .summary(content, include_body_html)
+                .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
             fields::apply_fields(&summary, selected_fields.as_deref(), &headers)
         })
         .collect::<Result<Vec<Value>, ApiError>>()?;

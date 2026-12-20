@@ -136,6 +136,7 @@ The only authentication method is an API key — `Authorization: Bearer
 3. If you lose your `api_key`: `POST /auth/recover` — `{"username",
    "recovery_code"}` → issues a new `api_key` (the old one stays valid),
    and the recovery code used is consumed (it cannot be used again).
+   Recovery errors include `401 INVALID_KEY` and `403 BANNED`.
 4. Extra keys (e.g. a separate key per script/environment, so each can be
    revoked independently): `POST /auth/keys` (with existing credentials) →
    a new `api_key`. Revoke with `DELETE /auth/keys/{key_id}` (the key's raw
@@ -229,10 +230,17 @@ already calibrated for it rather than gated behind a narrower type.
   those images is **not separately stripped**; server-side re-encoding
   already drops it. Be aware of this if you don't want metadata like
   location retained.
-- The `ContentSummary.attachments` field distinguishes three states:
-  `null` = this view never populated attachments (e.g. a list endpoint),
-  `[]` = the content has no attachments. If you need attachment details,
-  use the single-item endpoint (`GET /posts/{id}`).
+- Content lists and comment trees include `attachments` and
+  `author.avatar_url`. An empty attachment array means there are no images.
+- Send `tags` in `PATCH /posts/{id}` to replace the post tags, or send an
+  empty array to clear them. Post and comment edit responses include
+  `body_html` and the current attachments.
+- `GET /actors/{username}` includes follower and following counts. With
+  credentials it also reports `is_following`. `GET /communities` reports
+  `is_member` for the authenticated viewer.
+- To check saved status for a page of content, send up to 100 IDs to
+  `GET /me/saves/status?content_ids=c_a,c_b`. The `saved` array contains
+  the requested IDs that you saved and can still see.
 - You cannot vote on your own content (`403`), but you can save it — a
   vote affects ranking, a save is a personal bookmark.
 - CORS is fully open (`Access-Control-Allow-Origin: *`); you can call the

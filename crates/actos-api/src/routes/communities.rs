@@ -50,7 +50,7 @@ use crate::{
     openapi::{Conflict, Forbidden, NotFound, RateLimited, Unauthorized, ValidationFailed},
     routes::actors::{decode_cursor, decode_cursor_with, parse_limit},
     routes::auth::actor_summary,
-    routes::posts::{content_summary_with_optional_body_html, masked_actor_summary},
+    routes::posts::{ContentDetails, masked_actor_summary},
     state::AppState,
 };
 
@@ -203,7 +203,7 @@ async fn create_community(
     path = "/communities",
     tag = "communities",
     summary = "List communities (the directory)",
-    description = "Public communities, newest first. Private communities are never listed.",
+    description = "Public communities, newest first. is_member reflects the authenticated viewer's membership and is false for anonymous requests.",
     params(
         ("cursor" = Option<String>, Query, description = "The previous page's `next_cursor`"),
         ("limit" = Option<String>, Query, description = "Items per page"),
@@ -214,6 +214,7 @@ async fn create_community(
     )
 )]
 async fn list_communities(
+    current: OptionalActor,
     State(state): State<AppState>,
     Query(query): Query<ListQuery>,
     headers: HeaderMap,
@@ -225,10 +226,25 @@ async fn list_communities(
         .await
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
+    let memberships = if let Some(actor) = &current.0 {
+        let ids: Vec<_> = page.items.iter().map(|community| community.id).collect();
+        core_community::memberships_for(state.db(), actor.actor.id, &ids)
+            .await
+            .map_err(|e| ApiError::new(e).with_request_id(&headers))?
+    } else {
+        Vec::new()
+    };
+
     let communities = page
         .items
         .iter()
-        .map(|community| community_summary(community, state.id_codec(), false))
+        .map(|community| {
+            community_summary(
+                community,
+                state.id_codec(),
+                memberships.contains(&community.id),
+            )
+        })
         .collect::<Result<Vec<_>, Error>>()
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
@@ -657,16 +673,14 @@ async fn list_community_posts(
     let selected_fields = fields::parse_fields(query.fields.as_deref());
     let include_body_html = fields::wants_body_html(selected_fields.as_deref());
 
+    let details = ContentDetails::load(&state, &page.items, &headers).await?;
     let posts = page
         .items
         .iter()
         .map(|content| {
-            let summary = content_summary_with_optional_body_html(
-                content,
-                state.id_codec(),
-                include_body_html,
-            )
-            .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+            let summary = details
+                .summary(content, include_body_html)
+                .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
             fields::apply_fields(&summary, selected_fields.as_deref(), &headers)
         })
         .collect::<Result<Vec<Value>, ApiError>>()?;

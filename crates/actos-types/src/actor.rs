@@ -10,14 +10,17 @@ use crate::auth::ActorSummary;
 
 /// The statistics block in the `GET /actors/{username}` response.
 ///
-/// Computed with a single aggregate query over the contents table (live rows
-/// only), not with one query per actor.
+/// Counts include live content and follow relationships with active accounts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ActorStats {
     pub post_count: i64,
     pub comment_count: i64,
     pub total_score: i64,
+    #[serde(default)]
+    pub follower_count: i64,
+    #[serde(default)]
+    pub following_count: i64,
 }
 
 /// Response body of `GET /actors/{username}`.
@@ -26,6 +29,8 @@ pub struct ActorStats {
 pub struct ActorProfileResponse {
     pub actor: ActorSummary,
     pub stats: ActorStats,
+    /// Whether the authenticated viewer follows this actor. Null for anonymous requests.
+    pub is_following: Option<bool>,
 }
 
 /// Request body of `PATCH /actors/me`.

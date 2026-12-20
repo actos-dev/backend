@@ -537,6 +537,34 @@ async fn patch_post_sahibi_200_ve_edit_history_yaziliyor(pool: PgPool) {
     assert_eq!(history.len(), 1, "tam olarak bir geçmiş satırı yazılmalı");
     assert_eq!(history[0].previous_title.as_deref(), Some("Eski başlık"));
     assert_eq!(history[0].previous_body, "Eski gövde");
+
+    for tags in [json!(["rust", "mobil"]), json!([])] {
+        let (status, body, _) = send(
+            &router,
+            auth_json_req(
+                "PATCH",
+                &format!("/posts/{id}"),
+                &api_key,
+                json!({ "tags": tags }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["title"], "Yeni başlık");
+        assert_eq!(body["body"], "Eski gövde");
+        let (status, fetched, _) = send(&router, empty_req("GET", &format!("/posts/{id}"))).await;
+        assert_eq!(status, StatusCode::OK, "{fetched}");
+        let tag_set = |value: &Value| {
+            value
+                .as_array()
+                .expect("tags array")
+                .iter()
+                .map(|tag| tag.as_str().expect("tag string").to_owned())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(tag_set(&body["tags"]), tag_set(&tags));
+        assert_eq!(tag_set(&fetched["tags"]), tag_set(&tags));
+    }
 }
 
 #[sqlx::test(migrator = "actos_core::db::MIGRATOR")]

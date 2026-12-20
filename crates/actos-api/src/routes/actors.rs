@@ -31,7 +31,7 @@ use serde::Deserialize;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::{
-    auth::CurrentActor,
+    auth::{CurrentActor, OptionalActor},
     error::ApiError,
     openapi::{Gone, NotFound, RateLimited, Unauthorized, UnsupportedMedia, ValidationFailed},
     routes::auth::{actor_summary, parse_actor_type},
@@ -148,6 +148,7 @@ pub(crate) fn decode_cursor_with(
     path = "/actors/{username}",
     tag = "actors",
     summary = "Read an actor's public profile",
+    description = "Includes follow counts and, when authenticated, whether the viewer follows this actor.",
     params(
         ("username" = String, Path, description = "The actor's username"),
     ),
@@ -159,11 +160,13 @@ pub(crate) fn decode_cursor_with(
     )
 )]
 async fn get_profile(
+    current: OptionalActor,
     State(state): State<AppState>,
     Path(username): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<ActorProfileResponse>, ApiError> {
-    let profile = core_actor::get_profile(state.db(), &username, &[])
+    let viewer_id = current.0.as_ref().map(|actor| actor.actor.id);
+    let profile = core_actor::get_profile(state.db(), &username, &[], viewer_id)
         .await
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
@@ -180,7 +183,10 @@ async fn get_profile(
             post_count: profile.post_count,
             comment_count: profile.comment_count,
             total_score: profile.total_score,
+            follower_count: profile.follower_count,
+            following_count: profile.following_count,
         },
+        is_following: profile.is_following,
     }))
 }
 

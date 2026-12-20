@@ -14,7 +14,9 @@ use actos_core::{
     id::{Content as ContentIdKind, IdCodec},
     interaction as core_interaction,
 };
-use actos_types::interaction::{SaveListResponse, VoteMapResponse, VoteRequest, VoteResponse};
+use actos_types::interaction::{
+    SaveListResponse, SaveStatusResponse, VoteMapResponse, VoteRequest, VoteResponse,
+};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -30,7 +32,7 @@ use crate::{
     fields,
     openapi::{Forbidden, Gone, NotFound, RateLimited, Unauthorized, ValidationFailed},
     routes::actors::{decode_cursor, parse_limit},
-    routes::posts::{content_summary_with_optional_body_html, decode_content_id},
+    routes::posts::{ContentDetails, decode_content_id},
     state::AppState,
 };
 
@@ -40,6 +42,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(save, unsave))
         .routes(routes!(follow, unfollow))
         .routes(routes!(list_saves))
+        .routes(routes!(save_status))
         .routes(routes!(list_votes))
 }
 
@@ -53,7 +56,7 @@ struct SavesQuery {
 
 /// `GET /me/votes?content_ids=c_a,c_b` query'si.
 #[derive(Debug, Deserialize)]
-struct VotesQuery {
+struct ContentIdsQuery {
     content_ids: Option<String>,
 }
 
@@ -62,7 +65,7 @@ struct VotesQuery {
 /// Bir feed sayfası en fazla `MAX_PAGE_SIZE` (100) öğe döndürdüğü için
 /// istemcinin bundan fazlasını tek seferde sorması için sebep yok; sınır
 /// hem sorguyu hem URL uzunluğunu makul tutuyor.
-const MAX_VOTE_LOOKUP: usize = 100;
+const MAX_CONTENT_LOOKUP: usize = 100;
 
 // --- Handler'lar -----------------------------------------------------------
 
@@ -136,7 +139,7 @@ async fn set_vote(
     security(("api_key" = [])),
     params(
         ("content_ids" = Option<String>, Query,
-            description = "Comma-separated external content ids (max 100, see MAX_VOTE_LOOKUP)"),
+            description = "Comma-separated external content ids (max 100, see MAX_CONTENT_LOOKUP)"),
     ),
     responses(
         (status = 200, description = "Map of id -> vote value (voted items only)", body = VoteMapResponse),
@@ -148,32 +151,15 @@ async fn set_vote(
 async fn list_votes(
     current: CurrentActor,
     State(state): State<AppState>,
-    Query(query): Query<VotesQuery>,
+    Query(query): Query<ContentIdsQuery>,
     headers: HeaderMap,
 ) -> Result<Json<VoteMapResponse>, ApiError> {
-    let Some(raw) = query.content_ids else {
+    let ic_idler = parse_content_ids(&query, state.id_codec(), &headers)?;
+    if ic_idler.is_empty() {
         return Ok(Json(VoteMapResponse {
             votes: BTreeMap::new(),
         }));
-    };
-
-    let dis_idler: Vec<&str> = raw
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    if dis_idler.len() > MAX_VOTE_LOOKUP {
-        return Err(ApiError::new(Error::Validation(format!(
-            "at most {MAX_VOTE_LOOKUP} content items can be queried per request"
-        )))
-        .with_request_id(&headers));
     }
-
-    let ic_idler: Vec<i64> = dis_idler
-        .iter()
-        .filter_map(|s| state.id_codec().decode::<ContentIdKind>(s).ok())
-        .collect();
 
     let viewer_communities = state
         .viewer_communities(Some(current.actor.id))
@@ -192,6 +178,81 @@ async fn list_votes(
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     Ok(Json(VoteMapResponse { votes }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/me/saves/status",
+    tag = "interactions",
+    summary = "Check which content the viewer has saved",
+    security(("api_key" = [])),
+    params(
+        ("content_ids" = Option<String>, Query, description = "Comma-separated external content IDs (max 100)"),
+    ),
+    responses(
+        (status = 200, description = "Requested IDs that are saved and still visible", body = SaveStatusResponse),
+        ValidationFailed,
+        Unauthorized,
+        RateLimited,
+    )
+)]
+async fn save_status(
+    current: CurrentActor,
+    State(state): State<AppState>,
+    Query(query): Query<ContentIdsQuery>,
+    headers: HeaderMap,
+) -> Result<Json<SaveStatusResponse>, ApiError> {
+    let ids = parse_content_ids(&query, state.id_codec(), &headers)?;
+    if ids.is_empty() {
+        return Ok(Json(SaveStatusResponse { saved: Vec::new() }));
+    }
+
+    let viewer_communities = state
+        .viewer_communities(Some(current.actor.id))
+        .await
+        .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+
+    let saved = core_interaction::saved_content_ids(
+        state.db(),
+        current.actor.id,
+        &ids,
+        &viewer_communities,
+    )
+    .await
+    .map_err(|e| ApiError::new(e).with_request_id(&headers))?
+    .into_iter()
+    .map(|id| encode_content_id(state.id_codec(), id))
+    .collect::<Result<Vec<_>, Error>>()
+    .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+
+    Ok(Json(SaveStatusResponse { saved }))
+}
+
+fn parse_content_ids(
+    query: &ContentIdsQuery,
+    codec: &IdCodec,
+    headers: &HeaderMap,
+) -> Result<Vec<i64>, ApiError> {
+    let ids: Vec<_> = query
+        .content_ids
+        .as_deref()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .collect();
+
+    if ids.len() > MAX_CONTENT_LOOKUP {
+        return Err(ApiError::new(Error::Validation(format!(
+            "at most {MAX_CONTENT_LOOKUP} content items can be queried per request"
+        )))
+        .with_request_id(headers));
+    }
+
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| codec.decode::<ContentIdKind>(id).ok())
+        .collect())
 }
 
 /// İç `bigint` içerik id'sini dış id'ye çevirir.
@@ -396,16 +457,14 @@ async fn list_saves(
     let selected_fields = fields::parse_fields(query.fields.as_deref());
     let include_body_html = fields::wants_body_html(selected_fields.as_deref());
 
+    let details = ContentDetails::load(&state, &page.items, &headers).await?;
     let saves = page
         .items
         .iter()
         .map(|content| {
-            let summary = content_summary_with_optional_body_html(
-                content,
-                state.id_codec(),
-                include_body_html,
-            )
-            .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+            let summary = details
+                .summary(content, include_body_html)
+                .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
             fields::apply_fields(&summary, selected_fields.as_deref(), &headers)
         })
         .collect::<Result<Vec<Value>, ApiError>>()?;

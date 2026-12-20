@@ -364,6 +364,24 @@ async fn kucuk_gecerli_gorsel_yuklenir_avatar_url_doner(pool: PgPool) {
         send(&router, empty_req("GET", "/actors/avatar_kucuk_gorsel")).await;
     assert_eq!(status, StatusCode::OK, "{profile_body}");
     assert_eq!(profile_body["actor"]["avatar_url"], avatar_url);
+
+    let mut post = json_req(
+        "POST",
+        "/posts",
+        json!({ "title": "Avatar testi", "body": "Gövde" }),
+    );
+    post.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Bearer {api_key}")
+            .parse()
+            .expect("authorization header"),
+    );
+    let (status, created, _) = send(&router, post).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let (status, feed, _) = send(&router, auth_req("GET", "/feed", &api_key)).await;
+    assert_eq!(status, StatusCode::OK, "{feed}");
+    assert_eq!(feed["posts"][0]["id"], created["id"]);
+    assert_eq!(feed["posts"][0]["author"]["avatar_url"], avatar_url);
 }
 
 /// **The exact case that fails without this unit's body-limit fix**: a file

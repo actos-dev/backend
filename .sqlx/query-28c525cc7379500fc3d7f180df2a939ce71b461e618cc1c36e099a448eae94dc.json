@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT saves.content_id\n        FROM saves\n        JOIN contents ON contents.id = saves.content_id\n        WHERE saves.actor_id = $1\n          AND saves.content_id = ANY($2::bigint[])\n          AND contents.deleted_at IS NULL\n          AND content_visible_to(contents.community_id, $3::bigint[])\n        ORDER BY saves.content_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "content_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "saves",
+            "name": "content_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "28c525cc7379500fc3d7f180df2a939ce71b461e618cc1c36e099a448eae94dc"
+}

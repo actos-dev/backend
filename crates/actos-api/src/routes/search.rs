@@ -34,7 +34,7 @@ use crate::{
     openapi::{RateLimited, ValidationFailed},
     routes::actors::{decode_cursor_with, parse_limit},
     routes::auth::actor_summary,
-    routes::posts::content_summary_with_optional_body_html,
+    routes::posts::ContentDetails,
     state::AppState,
 };
 
@@ -125,16 +125,14 @@ async fn search(
             .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
         let include_body_html = fields::wants_body_html(selected_fields.as_deref());
+        let details = ContentDetails::load(&state, &page.items, &headers).await?;
         let results = page
             .items
             .iter()
             .map(|content| {
-                let summary = content_summary_with_optional_body_html(
-                    content,
-                    state.id_codec(),
-                    include_body_html,
-                )
-                .map_err(|e: Error| ApiError::new(e).with_request_id(&headers))?;
+                let summary = details
+                    .summary(content, include_body_html)
+                    .map_err(|e: Error| ApiError::new(e).with_request_id(&headers))?;
                 fields::apply_fields(&summary, selected_fields.as_deref(), &headers)
             })
             .collect::<Result<Vec<Value>, ApiError>>()?;
@@ -154,11 +152,7 @@ async fn search(
         .items
         .iter()
         .map(|actor| {
-            // `actos_core::search::search_actors` düz `ActorRecord` döndürüyor
-            // (avatar taşımıyor, bkz. `actos_core::auth::AuthenticatedActor`
-            // dokümanındaki gerekçe) — `crate::routes::posts::
-            // content_summary_inner`'daki aynı bilinçli kapsam dışı bırakma,
-            // burada da `None`.
+            // Arama sorgusundaki `ActorRecord` avatar anahtarı taşımıyor.
             let summary = actor_summary(actor, None, state.id_codec())
                 .map_err(|e: Error| ApiError::new(e).with_request_id(&headers))?;
             fields::apply_fields(&summary, selected_fields.as_deref(), &headers)

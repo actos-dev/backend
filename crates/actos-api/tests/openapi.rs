@@ -195,6 +195,7 @@ const EXPECTED_PATHS: &[&str] = &[
     "/contents/{id}/save",
     "/actors/{username}/follow",
     "/me/saves",
+    "/me/saves/status",
     "/me/votes",
     // bildirimler (Faz 18.A)
     "/me/inbox",

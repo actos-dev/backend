@@ -798,11 +798,12 @@ pub async fn update_post(
     actor_id: i64,
     title: Option<String>,
     body: Option<String>,
+    tags: Option<&[String]>,
     viewer_communities: &[i64],
 ) -> Result<Content> {
-    if title.is_none() && body.is_none() {
+    if title.is_none() && body.is_none() && tags.is_none() {
         return Err(Error::Validation(
-            "at least one of title or body must be provided to update".to_owned(),
+            "at least one of title, body, or tags must be provided to update".to_owned(),
         ));
     }
 
@@ -817,6 +818,8 @@ pub async fn update_post(
     let body = body
         .map(|b| text::validate_body(&b).map_err(|e| Error::Validation(e.to_string())))
         .transpose()?;
+
+    let tags = tags.map(normalize_tags).transpose()?;
 
     let mut tx = pool.begin().await?;
 
@@ -867,6 +870,13 @@ pub async fn update_post(
     )
     .execute(&mut *tx)
     .await?;
+
+    if let Some(tags) = tags {
+        sqlx::query!("DELETE FROM content_tags WHERE content_id = $1", id)
+            .execute(&mut *tx)
+            .await?;
+        attach_tags(&mut tx, id, &tags).await?;
+    }
 
     tx.commit().await?;
 

@@ -332,16 +332,28 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// # Errors
 /// Veritabanı hatası [`Error::Database`].
 pub async fn list_for_content(pool: &PgPool, content_id: i64) -> Result<Vec<Attachment>> {
+    list_for_contents(pool, &[content_id]).await
+}
+
+/// Load attachments for a batch of content IDs, in attachment order.
+///
+/// # Errors
+/// Returns a database error if the lookup fails.
+pub async fn list_for_contents(pool: &PgPool, ids: &[i64]) -> Result<Vec<Attachment>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
     let rows = sqlx::query_as!(
         Attachment,
         r#"
         SELECT id, actor_id, content_id, object_key, byte_size, mime_type,
                width, height, checksum_sha256, created_at
         FROM attachments
-        WHERE content_id = $1
-        ORDER BY id
+        WHERE content_id = ANY($1::bigint[])
+        ORDER BY content_id, id
         "#,
-        content_id,
+        ids,
     )
     .fetch_all(pool)
     .await?;

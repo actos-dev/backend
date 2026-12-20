@@ -574,6 +574,7 @@ const MATRIX_OPERATIONS: &[(&str, &str)] = &[
     ("PUT", "/actors/{username}/follow"),
     ("DELETE", "/actors/{username}/follow"),
     ("GET", "/me/saves"),
+    ("GET", "/me/saves/status"),
     // --- notification_uclarinin_yetki_matrisi ---
     ("GET", "/me/inbox"),
     ("PATCH", "/me/inbox/{id}/read"),
@@ -1741,29 +1742,30 @@ async fn interaction_uclarinin_yetki_matrisi(pool: PgPool) {
     )
     .await;
 
-    // --- GET /me/votes ---
-    assert_code(
-        &router,
-        empty_req("GET", "/me/votes"),
-        StatusCode::UNAUTHORIZED,
-        "MISSING_CREDENTIALS",
-        "GET /me/votes [anon]",
-    )
-    .await;
-    for (rol, token) in [
-        ("normal", &normal_key),
-        ("sahip", &owner_key),
-        ("moderator", &mod_key),
-        ("admin", &admin_key),
-        ("banli", &banned_key),
-    ] {
-        assert_status(
+    for path in ["/me/votes", "/me/saves/status"] {
+        assert_code(
             &router,
-            auth_req("GET", "/me/votes", token),
-            StatusCode::OK,
-            &format!("GET /me/votes [{rol}]"),
+            empty_req("GET", path),
+            StatusCode::UNAUTHORIZED,
+            "MISSING_CREDENTIALS",
+            &format!("GET {path} [anon]"),
         )
         .await;
+        for (rol, token) in [
+            ("normal", &normal_key),
+            ("sahip", &owner_key),
+            ("moderator", &mod_key),
+            ("admin", &admin_key),
+            ("banli", &banned_key),
+        ] {
+            assert_status(
+                &router,
+                auth_req("GET", path, token),
+                StatusCode::OK,
+                &format!("GET {path} [{rol}]"),
+            )
+            .await;
+        }
     }
 
     // --- PUT /contents/{id}/save — sahiplik kısıtı yok, kendi içeriğini

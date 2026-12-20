@@ -309,11 +309,38 @@ async fn profil_canli_actor_icin_200_ve_istatistikler_dogru(pool: PgPool) {
     seed_post(&raw_pool, actor_id, 100, true).await;
     seed_comment(&raw_pool, actor_id, live_post, 5).await;
 
+    let follower = register(&router, "stats_follower").await;
+    let follower_key = follower["api_key"].as_str().expect("api_key");
+    let (status, body, _) = send(
+        &router,
+        auth_req("PUT", "/actors/stats_user/follow", follower_key),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let other = seed_actor(&raw_pool, "stats_followed", ActorType::Human).await;
+    seed_follow(&raw_pool, actor_id, other, Utc::now()).await;
+
     let (status, body, _) = send(&router, empty_req("GET", "/actors/stats_user")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["actor"]["username"], "stats_user");
     assert_eq!(body["stats"]["post_count"], 2, "{body}");
     assert_eq!(body["stats"]["comment_count"], 1, "{body}");
+    assert_eq!(body["stats"]["follower_count"], 1, "{body}");
+    assert_eq!(body["stats"]["following_count"], 1, "{body}");
+    assert_eq!(body.get("is_following"), Some(&Value::Null));
+
+    let (status, profile, _) =
+        send(&router, auth_req("GET", "/actors/stats_user", follower_key)).await;
+    assert_eq!(status, StatusCode::OK, "{profile}");
+    assert_eq!(profile["is_following"], true, "{profile}");
+
+    let (status, profile, _) = send(
+        &router,
+        auth_req("GET", "/actors/stats_followed", follower_key),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{profile}");
+    assert_eq!(profile["is_following"], false, "{profile}");
     assert_eq!(
         body["stats"]["total_score"], 7,
         "silinmiş post'un skoru (100) toplama dahil edilmemeli: {body}"

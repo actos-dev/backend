@@ -394,8 +394,23 @@ async fn dizin_en_yeni_once_ve_sayfalaniyor(pool: PgPool) {
         .map(|c| c["name"].as_str().expect("isim string"))
         .collect();
     assert_eq!(page1, vec!["dizin_uc", "dizin_iki"], "{body}");
-    // Dizinde `is_member` her zaman false: sorulacak bir actor yok.
     assert_eq!(body["communities"][0]["is_member"], false);
+
+    let (_, member_key) = seed_actor(&raw_pool, "dir_member").await;
+    let (status, _, _) = send(
+        &router,
+        auth_req("POST", "/communities/dizin_iki/join", &member_key),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, directory, _) = send(
+        &router,
+        auth_req("GET", "/communities?limit=2", &member_key),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{directory}");
+    assert_eq!(directory["communities"][0]["is_member"], false);
+    assert_eq!(directory["communities"][1]["is_member"], true);
 
     let cursor = body["next_cursor"]
         .as_str()

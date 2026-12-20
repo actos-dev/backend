@@ -395,6 +395,39 @@ pub async fn save(
     Ok(())
 }
 
+/// Return the requested content IDs saved by the actor and still visible to them.
+///
+/// # Errors
+/// Returns a database error if the lookup fails.
+pub async fn saved_content_ids(
+    pool: &PgPool,
+    actor_id: i64,
+    content_ids: &[i64],
+    viewer_communities: &[i64],
+) -> Result<Vec<i64>> {
+    if content_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    Ok(sqlx::query_scalar!(
+        r#"
+        SELECT saves.content_id
+        FROM saves
+        JOIN contents ON contents.id = saves.content_id
+        WHERE saves.actor_id = $1
+          AND saves.content_id = ANY($2::bigint[])
+          AND contents.deleted_at IS NULL
+          AND content_visible_to(contents.community_id, $3::bigint[])
+        ORDER BY saves.content_id
+        "#,
+        actor_id,
+        content_ids,
+        viewer_communities,
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
 /// `DELETE /contents/{id}/save`: idempotent kaydı kaldırma.
 ///
 /// [`unfollow`] ile aynı gerekçe: silinmiş içeriğin kaydı da

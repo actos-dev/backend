@@ -49,6 +49,30 @@ pub fn clamp_page_size(raw: Option<i64>) -> i64 {
     raw.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE)
 }
 
+/// Load avatar object keys for a batch of active authors.
+///
+/// # Errors
+/// Returns a database error if the lookup fails.
+pub async fn avatar_keys_for(pool: &PgPool, ids: &[i64]) -> Result<Vec<(i64, String)>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let rows = sqlx::query!(
+        r#"SELECT id, avatar_object_key AS "avatar_object_key!"
+           FROM actors WHERE id = ANY($1::bigint[])
+             AND deleted_at IS NULL AND avatar_object_key IS NOT NULL"#,
+        ids,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.id, row.avatar_object_key))
+        .collect())
+}
+
 // --- Profil ------------------------------------------------------------
 
 /// `GET /actors/{username}` için public profil + içerik istatistikleri.
@@ -61,6 +85,9 @@ pub struct Profile {
     pub post_count: i64,
     pub comment_count: i64,
     pub total_score: i64,
+    pub follower_count: i64,
+    pub following_count: i64,
+    pub is_following: Option<bool>,
 }
 
 struct ProfileRow {
@@ -75,6 +102,9 @@ struct ProfileRow {
     post_count: i64,
     comment_count: i64,
     total_score: i64,
+    follower_count: i64,
+    following_count: i64,
+    is_following: Option<bool>,
 }
 
 /// Bir actor'ün public profilini ve içerik istatistiklerini **tek
@@ -110,6 +140,7 @@ pub async fn get_profile(
     pool: &PgPool,
     username: &str,
     viewer_communities: &[i64],
+    viewer_id: Option<i64>,
 ) -> Result<Profile> {
     let normalized = text::normalize_text(username);
 
@@ -139,7 +170,19 @@ pub async fn get_profile(
                       AND content_visible_to(contents.community_id, $2::bigint[])
                 ),
                 0
-            )::bigint AS "total_score!"
+            )::bigint AS "total_score!",
+            (SELECT COUNT(*) FROM follows
+             JOIN actors AS follower ON follower.id = follows.follower_actor_id
+             WHERE follows.followed_actor_id = actors.id
+               AND follower.deleted_at IS NULL) AS "follower_count!",
+            (SELECT COUNT(*) FROM follows
+             JOIN actors AS followed ON followed.id = follows.followed_actor_id
+             WHERE follows.follower_actor_id = actors.id
+               AND followed.deleted_at IS NULL) AS "following_count!",
+            CASE WHEN $3::bigint IS NOT NULL THEN EXISTS (
+                SELECT 1 FROM follows
+                WHERE follower_actor_id = $3 AND followed_actor_id = actors.id
+            ) END AS "is_following?"
         FROM actors
         LEFT JOIN contents ON contents.actor_id = actors.id
         WHERE actors.username = $1
@@ -147,6 +190,7 @@ pub async fn get_profile(
         "#,
         normalized.as_str(),
         viewer_communities,
+        viewer_id,
     )
     .fetch_optional(pool)
     .await?;
@@ -170,6 +214,9 @@ pub async fn get_profile(
         post_count: row.post_count,
         comment_count: row.comment_count,
         total_score: row.total_score,
+        follower_count: row.follower_count,
+        following_count: row.following_count,
+        is_following: row.is_following,
     })
 }
 

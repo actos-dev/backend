@@ -42,6 +42,13 @@ pub struct VoteMapResponse {
     pub votes: BTreeMap<String, i16>,
 }
 
+/// Response of `GET /me/saves/status`. Contains only saved, visible content IDs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SaveStatusResponse {
+    pub saved: Vec<String>,
+}
+
 /// Response of `GET /me/saves`.
 ///
 /// **Most recently saved first** — not by the content's creation time.

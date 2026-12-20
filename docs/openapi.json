@@ -29,6 +29,13 @@
           "actor": {
             "$ref": "#/components/schemas/ActorSummary"
           },
+          "is_following": {
+            "description": "Whether the authenticated viewer follows this actor. Null for anonymous requests.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "stats": {
             "$ref": "#/components/schemas/ActorStats"
           }
@@ -40,9 +47,17 @@
         "type": "object"
       },
       "ActorStats": {
-        "description": "The statistics block in the `GET /actors/{username}` response.\n\nComputed with a single aggregate query over the contents table (live rows\nonly), not with one query per actor.",
+        "description": "The statistics block in the `GET /actors/{username}` response.\n\nCounts include live content and follow relationships with active accounts.",
         "properties": {
           "comment_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "follower_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "following_count": {
             "format": "int64",
             "type": "integer"
           },
@@ -69,7 +84,7 @@
             "type": "string"
           },
           "avatar_url": {
-            "description": "Public URL of the avatar — `None` when no avatar has been chosen.\nThe bucket is public-read (see\n[`UploadResponse::url`](crate::upload::UploadResponse)), so no signing\nis needed and the URL is built directly as\n`<public_base_url>/<object_key>`.\n\n**It is populated only where the `ActorSummary` represents the actor's\nown profile** — `GET /actors/{username}`, `PATCH /actors/me`,\n`GET /auth/whoami`, and the follower/following/discovery/search\nlistings. In an `ActorSummary` that summarizes the *author* of a post\nor comment it is always `None`: that path goes through a narrower\ninternal record shared by many queries that know nothing about\navatars, and adding the avatar there would mean touching all of them.\nThe masked summary of a deleted author is `None` for the same reason\nand, additionally, **on purpose**.",
+            "description": "Public URL of the avatar — `None` when no avatar has been chosen.\nThe bucket is public-read (see\n[`UploadResponse::url`](crate::upload::UploadResponse)), so no signing\nis needed and the URL is built directly as\n`<public_base_url>/<object_key>`.\n\nPopulated on profiles, follower and following lists, the actor directory,\nand post and comment author summaries. Deleted authors are masked.",
             "type": [
               "string",
               "null"
@@ -602,7 +617,7 @@
         "description": "The outward-facing summary of a content (post or comment).",
         "properties": {
           "attachments": {
-            "description": "The uploads attached to this content.\n\n**`None` and `Some(vec![])` mean different things:** `None` means\n\"attachments were not loaded for this view\" (list endpoints do not\nfetch them, to avoid an extra query per page), while `Some([])` means\n\"this content has no attachments\". Collapsing the two into one value\nwould amount to claiming that a list item has no attachments.\n\nThe single-item endpoints (`GET /posts/{id}`, `GET /comments/{id}`)\nand the creation responses always populate it.",
+            "description": "The uploads attached to this content. An empty array means it has no attachments.\nOptional when decoding responses from older servers.",
             "items": {
               "$ref": "#/components/schemas/UploadResponse"
             },
@@ -627,7 +642,7 @@
             "type": "string"
           },
           "body_html": {
-            "description": "The sanitized HTML rendering of `body`.\n\n**It is NOT stored in the database; it is computed in the HTTP layer\non every read** — so that the whole class of inconsistency where the\nbody is edited and the HTML goes stale is impossible by construction.\nThe rendering (`pulldown-cmark` + `ammonia`) is cheap and not worth\nthe \"one truth from two sources\" risk that storing it would bring.\n\n**Markdown is NOT rendered when `body_format == \"plain\"`** — the text\nis only HTML-escaped and wrapped in a single `<p>`. Otherwise a body\nthe user wrote as plain text, say `*star*`, would be mistaken for\nmarkdown syntax and rendered in italics.\n\nWhen `deleted == true` it is masked just like `body`: this field is\nderived from the (already masked) value of `body`, so it needs no\nmasking branch of its own and stays consistent automatically.\n\n**`None` can mean two different things, both of them \"not\ncomputed\":** (1) this is a list item and `body_html` was not\nexplicitly requested via `?fields=` — list endpoints skip it by\ndefault so the response body does not grow by a factor of 25 — or\n(2) no `?fields=` filter was used at all and the calling endpoint\ndoes not compute it. The single-item endpoints\n(`GET /posts/{id}`, `GET /comments/{id}`) always populate it,\nregardless of `?fields=`. Unlike `attachments` there is NO\n`#[serde(skip_serializing_if)]` here — the same pattern as\n`edited_at`: the key is always present and may be `null`, which lets\na `?fields=body_html` filter return `null` on an item where it was\nnot computed, instead of a `400` for an \"unknown field\".",
+            "description": "The sanitized HTML rendering of `body`.\n\n**It is NOT stored in the database; it is computed in the HTTP layer\non every read** — so that the whole class of inconsistency where the\nbody is edited and the HTML goes stale is impossible by construction.\nThe rendering (`pulldown-cmark` + `ammonia`) is cheap and not worth\nthe \"one truth from two sources\" risk that storing it would bring.\n\n**Markdown is NOT rendered when `body_format == \"plain\"`** — the text\nis only HTML-escaped and wrapped in a single `<p>`. Otherwise a body\nthe user wrote as plain text, say `*star*`, would be mistaken for\nmarkdown syntax and rendered in italics.\n\nWhen `deleted == true` it is masked just like `body`: this field is\nderived from the (already masked) value of `body`, so it needs no\nmasking branch of its own and stays consistent automatically.\n\n**`None` can mean two different things, both of them \"not\ncomputed\":** (1) this is a list item and `body_html` was not\nexplicitly requested via `?fields=` — list endpoints skip it by\ndefault so the response body does not grow by a factor of 25 — or\n(2) no `?fields=` filter was used at all and the calling endpoint\ndoes not compute it. The single-item endpoints\nand edit endpoints for posts and comments always populate it,\nregardless of `?fields=`. Unlike `attachments` there is NO\n`#[serde(skip_serializing_if)]` here — the same pattern as\n`edited_at`: the key is always present and may be `null`, which lets\na `?fields=body_html` filter return `null` on an item where it was\nnot computed, instead of a `400` for an \"unknown field\".",
             "type": [
               "string",
               "null"
@@ -1475,6 +1490,21 @@
         ],
         "type": "object"
       },
+      "SaveStatusResponse": {
+        "description": "Response of `GET /me/saves/status`. Contains only saved, visible content IDs.",
+        "properties": {
+          "saved": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "saved"
+        ],
+        "type": "object"
+      },
       "SetPermissionRequest": {
         "description": "Request body of `PUT /admin/permissions` (grant) and\n`DELETE /admin/permissions` (revoke).",
         "properties": {
@@ -1621,6 +1651,16 @@
           "body": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "Replacement tags. Omit to keep existing tags, or send an empty array to clear them.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
               "null"
             ]
           },
@@ -2356,6 +2396,7 @@
     },
     "/actors/{username}": {
       "get": {
+        "description": "Includes follow counts and, when authenticated, whether the viewer follows this actor.",
         "operationId": "get_profile",
         "parameters": [
           {
@@ -4338,6 +4379,26 @@
             },
             "description": "Request failed validation"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid or used recovery code, or account unavailable (INVALID_KEY)"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The account is suspended (BANNED)"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -4871,7 +4932,7 @@
                 }
               }
             },
-            "description": "Updated comment"
+            "description": "Updated comment with attachments and rendered HTML"
           },
           "401": {
             "content": {
@@ -4967,7 +5028,7 @@
     },
     "/communities": {
       "get": {
-        "description": "Public communities, newest first. Private communities are never listed.",
+        "description": "Public communities, newest first. is_member reflects the authenticated viewer's membership and is false for anonymous requests.",
         "operationId": "list_communities",
         "parameters": [
           {
@@ -8142,13 +8203,110 @@
         ]
       }
     },
+    "/me/saves/status": {
+      "get": {
+        "operationId": "save_status",
+        "parameters": [
+          {
+            "description": "Comma-separated external content IDs (max 100)",
+            "in": "query",
+            "name": "content_ids",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveStatusResponse"
+                }
+              }
+            },
+            "description": "Requested IDs that are saved and still visible"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed validation"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No credentials were presented, or the API key is invalid"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "retry-after": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-limit": {
+                "description": "Requests allowed per window for this scope",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-reset": {
+                "description": "Seconds until the window resets",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Check which content the viewer has saved",
+        "tags": [
+          "interactions"
+        ]
+      }
+    },
     "/me/votes": {
       "get": {
         "description": "An id that can't be resolved, or has no vote, is silently skipped — its absence from the response means \"no vote\".",
         "operationId": "list_votes",
         "parameters": [
           {
-            "description": "Comma-separated external content ids (max 100, see MAX_VOTE_LOOKUP)",
+            "description": "Comma-separated external content ids (max 100, see MAX_CONTENT_LOOKUP)",
             "in": "query",
             "name": "content_ids",
             "required": false,
@@ -8649,7 +8807,17 @@
                 }
               }
             },
-            "description": "Updated post"
+            "description": "Updated post with attachments and rendered HTML"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed validation"
           },
           "401": {
             "content": {

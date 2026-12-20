@@ -84,7 +84,7 @@ pub fn parse_fields(raw: Option<&str>) -> Option<Vec<String>> {
 /// ise (filtre yok, tüm alanlar isteniyor) bilerek `false` dönüyor —
 /// "filtresiz istek her şeyi ister" liste uçları için geçerli değil,
 /// tekil uçlar zaten kendi `body_html`'ini `fields`'ten bağımsız hep
-/// dolduruyor (bkz. `crate::routes::posts::content_summary_with_body_html`).
+/// dolduruyor (bkz. `crate::routes::posts::ContentDetails`).
 #[must_use]
 pub fn wants_body_html(fields: Option<&[String]>) -> bool {
     fields.is_some_and(|f| f.iter().any(|name| name == "body_html"))

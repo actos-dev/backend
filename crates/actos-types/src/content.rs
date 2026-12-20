@@ -134,7 +134,7 @@ pub struct ContentSummary {
     /// default so the response body does not grow by a factor of 25 — or
     /// (2) no `?fields=` filter was used at all and the calling endpoint
     /// does not compute it. The single-item endpoints
-    /// (`GET /posts/{id}`, `GET /comments/{id}`) always populate it,
+    /// and edit endpoints for posts and comments always populate it,
     /// regardless of `?fields=`. Unlike `attachments` there is NO
     /// `#[serde(skip_serializing_if)]` here — the same pattern as
     /// `edited_at`: the key is always present and may be `null`, which lets
@@ -150,16 +150,8 @@ pub struct ContentSummary {
     pub created_at: String,
     /// RFC 3339. `None` means it was never edited.
     pub edited_at: Option<String>,
-    /// The uploads attached to this content.
-    ///
-    /// **`None` and `Some(vec![])` mean different things:** `None` means
-    /// "attachments were not loaded for this view" (list endpoints do not
-    /// fetch them, to avoid an extra query per page), while `Some([])` means
-    /// "this content has no attachments". Collapsing the two into one value
-    /// would amount to claiming that a list item has no attachments.
-    ///
-    /// The single-item endpoints (`GET /posts/{id}`, `GET /comments/{id}`)
-    /// and the creation responses always populate it.
+    /// The uploads attached to this content. An empty array means it has no attachments.
+    /// Optional when decoding responses from older servers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<crate::upload::UploadResponse>>,
     /// When `true` this content is soft-deleted; `title`/`body` do not
@@ -231,6 +223,8 @@ pub struct CreatePostRequest {
 pub struct UpdatePostRequest {
     pub title: Option<String>,
     pub body: Option<String>,
+    /// Replacement tags. Omit to keep existing tags, or send an empty array to clear them.
+    pub tags: Option<Vec<String>>,
 }
 
 /// Response body of `GET /actors/{username}/posts`.

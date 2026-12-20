@@ -40,15 +40,8 @@ pub struct ActorSummary {
     /// is needed and the URL is built directly as
     /// `<public_base_url>/<object_key>`.
     ///
-    /// **It is populated only where the `ActorSummary` represents the actor's
-    /// own profile** — `GET /actors/{username}`, `PATCH /actors/me`,
-    /// `GET /auth/whoami`, and the follower/following/discovery/search
-    /// listings. In an `ActorSummary` that summarizes the *author* of a post
-    /// or comment it is always `None`: that path goes through a narrower
-    /// internal record shared by many queries that know nothing about
-    /// avatars, and adding the avatar there would mean touching all of them.
-    /// The masked summary of a deleted author is `None` for the same reason
-    /// and, additionally, **on purpose**.
+    /// Populated on profiles, follower and following lists, the actor directory,
+    /// and post and comment author summaries. Deleted authors are masked.
     pub avatar_url: Option<String>,
 }
 

@@ -331,7 +331,7 @@ Doğrulama:
 ```bash
 curl -s https://api.actos.com.tr/health/ready | jq
 curl -s https://api.actos.com.tr/version | jq
-curl -s https://api.actos.com.tr/openapi.json | jq '.paths | length'   # 45
+curl -fsS https://api.actos.com.tr/openapi.json | jq -e '.paths["/me/saves/status"].get.responses["200"]'
 ```
 
 ---

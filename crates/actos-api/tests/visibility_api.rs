@@ -618,6 +618,11 @@ async fn kayitlar_uyelik_bitince_ozel_icerigi_gizliyor(pool: PgPool) {
         "üye kaydını görmeli: {body}"
     );
 
+    let uri = format!("/me/saves/status?content_ids={post_id}");
+    let (status, body, _) = send(&router, auth_req("GET", &uri, &member_key)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["saved"], json!([post_id]));
+
     // Üyelikten ayrılınca kayıt listeden düşer (§9).
     let (status, body, _) = send(
         &router,
@@ -632,6 +637,9 @@ async fn kayitlar_uyelik_bitince_ozel_icerigi_gizliyor(pool: PgPool) {
         strings_in(&body, "saves", "id").is_empty(),
         "üyelik bitince kayıt gizlenmeli: {body}"
     );
+    let (status, body, _) = send(&router, auth_req("GET", &uri, &member_key)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["saved"], json!([]));
 }
 
 // --- Gelen kutusu ---------------------------------------------------------

@@ -462,6 +462,15 @@ async fn kaydetme_ve_me_saves_listesi(pool: PgPool) {
     assert_eq!(body["saves"][0]["id"], post, "{body}");
     assert_eq!(body["saves"][0]["title"], "kaydedilecek", "{body}");
 
+    let unsaved = seed_post(&router, &yazar_key, "kaydedilmeyen").await;
+    let lookup = format!("/me/saves/status?content_ids={post},{unsaved},{post},invalid");
+    let (status, body, _) = send(&router, auth_req("GET", &lookup, &kaydeden_key)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["saved"], json!([post]), "{body}");
+    let (status, body, _) = send(&router, auth_req("GET", &lookup, &yazar_key)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["saved"], json!([]), "{body}");
+
     let (status, _, _) = send(
         &router,
         auth_req("DELETE", &format!("/contents/{post}/save"), &kaydeden_key),
@@ -472,6 +481,9 @@ async fn kaydetme_ve_me_saves_listesi(pool: PgPool) {
     let (status, body, _) = send(&router, auth_req("GET", "/me/saves", &kaydeden_key)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["saves"].as_array().expect("dizi").is_empty(), "{body}");
+    let (status, body, _) = send(&router, auth_req("GET", &lookup, &kaydeden_key)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["saved"], json!([]), "{body}");
 }
 
 #[sqlx::test(migrator = "actos_core::db::MIGRATOR")]

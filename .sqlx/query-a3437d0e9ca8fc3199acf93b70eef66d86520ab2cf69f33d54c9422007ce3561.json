@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            actors.id,\n            actors.username,\n            actors.actor_type AS \"actor_type: ActorType\",\n            actors.display_name,\n            actors.bio,\n            actors.created_at,\n            actors.avatar_object_key,\n            actors.deleted_at,\n            COUNT(contents.id) FILTER (\n                WHERE contents.content_type = 'post' AND contents.deleted_at IS NULL\n                  AND content_visible_to(contents.community_id, $2::bigint[])\n            ) AS \"post_count!\",\n            COUNT(contents.id) FILTER (\n                WHERE contents.content_type = 'comment' AND contents.deleted_at IS NULL\n                  AND content_visible_to(contents.community_id, $2::bigint[])\n            ) AS \"comment_count!\",\n            COALESCE(\n                SUM(contents.score) FILTER (\n                    WHERE contents.deleted_at IS NULL\n                      AND content_visible_to(contents.community_id, $2::bigint[])\n                ),\n                0\n            )::bigint AS \"total_score!\"\n        FROM actors\n        LEFT JOIN contents ON contents.actor_id = actors.id\n        WHERE actors.username = $1\n        GROUP BY actors.id\n        ",
+  "query": "\n        SELECT\n            actors.id,\n            actors.username,\n            actors.actor_type AS \"actor_type: ActorType\",\n            actors.display_name,\n            actors.bio,\n            actors.created_at,\n            actors.avatar_object_key,\n            actors.deleted_at,\n            COUNT(contents.id) FILTER (\n                WHERE contents.content_type = 'post' AND contents.deleted_at IS NULL\n                  AND content_visible_to(contents.community_id, $2::bigint[])\n            ) AS \"post_count!\",\n            COUNT(contents.id) FILTER (\n                WHERE contents.content_type = 'comment' AND contents.deleted_at IS NULL\n                  AND content_visible_to(contents.community_id, $2::bigint[])\n            ) AS \"comment_count!\",\n            COALESCE(\n                SUM(contents.score) FILTER (\n                    WHERE contents.deleted_at IS NULL\n                      AND content_visible_to(contents.community_id, $2::bigint[])\n                ),\n                0\n            )::bigint AS \"total_score!\",\n            (SELECT COUNT(*) FROM follows\n             JOIN actors AS follower ON follower.id = follows.follower_actor_id\n             WHERE follows.followed_actor_id = actors.id\n               AND follower.deleted_at IS NULL) AS \"follower_count!\",\n            (SELECT COUNT(*) FROM follows\n             JOIN actors AS followed ON followed.id = follows.followed_actor_id\n             WHERE follows.follower_actor_id = actors.id\n               AND followed.deleted_at IS NULL) AS \"following_count!\",\n            CASE WHEN $3::bigint IS NOT NULL THEN EXISTS (\n                SELECT 1 FROM follows\n                WHERE follower_actor_id = $3 AND followed_actor_id = actors.id\n            ) END AS \"is_following?\"\n        FROM actors\n        LEFT JOIN contents ON contents.actor_id = actors.id\n        WHERE actors.username = $1\n        GROUP BY actors.id\n        ",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,24 @@
         "name": "total_score!",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "follower_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "following_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "is_following?",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -133,7 +151,8 @@
             "kind": "Simple"
           }
         },
-        "Int8Array"
+        "Int8Array",
+        "Int8"
       ]
     },
     "nullable": [
@@ -147,8 +166,11 @@
       true,
       null,
       null,
+      null,
+      null,
+      null,
       null
     ]
   },
-  "hash": "bbdebfaf5046df8adf805509744f168d886bd713b3c686603c266500bcbea113"
+  "hash": "a3437d0e9ca8fc3199acf93b70eef66d86520ab2cf69f33d54c9422007ce3561"
 }

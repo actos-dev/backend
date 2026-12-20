@@ -96,9 +96,7 @@ pub(crate) fn encode_actor_id(id_codec: &IdCodec, internal: i64) -> Result<Strin
 /// (bkz. `actos_core::auth::AuthenticatedActor` dokümanı), yani avatar her
 /// çağıranda farklı bir kaynaktan geliyor (`AuthenticatedActor`,
 /// `actos_core::actor::Profile`/`FollowEntry`/`DirectoryEntry`, ya da içerik
-/// yazarları için hiç — bkz. `crate::routes::posts::content_summary_inner`)
-/// — tek bir ortak imza yerine çağırana bırakmak bu çeşitliliği en az
-/// sürtünmeyle karşılıyor.
+/// yazarları için `crate::routes::posts::ContentDetails`).
 pub(crate) fn actor_summary(
     actor: &ActorRecord,
     avatar_url: Option<String>,
@@ -363,6 +361,8 @@ async fn revoke_key(
     request_body = RecoverRequest,
     responses(
         (status = 200, description = "New raw key and the number of recovery codes remaining", body = RecoverResponse),
+        (status = 401, description = "Invalid or used recovery code, or account unavailable (INVALID_KEY)", body = crate::error::ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "The account is suspended (BANNED)", body = crate::error::ProblemDetails, content_type = "application/problem+json"),
         ValidationFailed,
         NotFound,
         RateLimited,

@@ -356,6 +356,25 @@ async fn multipart_tek_gorselli_post_olusturulur(pool: PgPool) {
     );
     assert!(attachments[0]["thumbnail_url"].as_str().is_some(), "{body}");
     assert_eq!(attachments[0]["mime_type"], "image/webp", "{body}");
+    let post = body["id"].as_str().expect("post ID");
+    let (status, feed) = send(&router, json_req("GET", "/feed", &api_key, Value::Null)).await;
+    assert_eq!(status, StatusCode::OK, "{feed}");
+    assert_eq!(feed["posts"][0]["id"], post);
+    assert_eq!(feed["posts"][0]["attachments"], body["attachments"]);
+
+    let (status, updated) = send(
+        &router,
+        json_req(
+            "PATCH",
+            &format!("/posts/{post}"),
+            &api_key,
+            json!({ "title": "Yeni başlık" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["attachments"], body["attachments"]);
+    assert!(updated["body_html"].is_string());
 }
 
 #[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
@@ -486,6 +505,34 @@ async fn yorum_gorselle_olusturulur(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let attachments = body["attachments"].as_array().expect("{body}");
     assert_eq!(attachments.len(), 1, "{body}");
+    let comment_id = body["id"].as_str().expect("comment ID");
+    let (status, tree) = send(
+        &router,
+        json_req(
+            "GET",
+            &format!("/posts/{post_id}/comments"),
+            &api_key,
+            Value::Null,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tree}");
+    assert_eq!(tree["comments"][0]["id"], comment_id);
+    assert_eq!(tree["comments"][0]["attachments"], body["attachments"]);
+
+    let (status, updated) = send(
+        &router,
+        json_req(
+            "PATCH",
+            &format!("/comments/{comment_id}"),
+            &api_key,
+            json!({ "body": "Yeni yorum." }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["attachments"], body["attachments"]);
+    assert!(updated["body_html"].is_string());
 }
 
 // --- Depolama kotası --------------------------------------------------------

@@ -7,12 +7,14 @@
 //!
 //! **Yorum uçları burada değil**, `crate::routes::comments`'ta — yolları
 //! `/posts/{id}/comments` ile başlasa da (bkz. o modülün dokümantasyonu).
-//! Bu dosyanın `content_summary`/`decode_content_id` yardımcıları oradan
-//! `pub(crate)` olarak paylaşılıyor: aynı `ContentSummary` dönüşümünün iki
-//! kopyası olmamalı.
+//! Yorum rotaları da bu modüldeki `ContentDetails` ve `decode_content_id`
+//! yardımcılarını kullanıyor.
+
+use std::collections::{HashMap, HashSet};
 
 use actos_core::{
     Error,
+    attachment::{self, Attachment},
     auth::ActorRecord,
     content as core_content,
     id::{Community as CommunityIdKind, Content as ContentIdKind, IdCodec},
@@ -259,98 +261,81 @@ pub(crate) fn masked_actor_summary(
         display_name: None,
         bio: None,
         created_at: actor.created_at.to_rfc3339(),
-        // Bilerek her zaman `None` — `display_name`/`bio` gibi girdiden
-        // türetilmiyor: silinmiş bir hesabın avatarı da diğer kişisel
-        // alanlar gibi görünmeye devam etmemeli (bkz. `actos_types::
-        // auth::ActorSummary::avatar_url` dokümanındaki gerekçe). Bu satır,
-        // içerik yazarları için avatar zaten hiç taşınmadığından (aşağıdaki
-        // `content_summary_inner`'daki `None` — bkz. o çağrıdaki not)
-        // bugün pratikte hep-zaten-`None`'ı maskeliyor; yine de sabit
-        // `None` bırakıldı ki ileride içerik yazarlarına avatar eklenirse
-        // (bkz. o notta anlatılan kapsam dışı bırakma) maskeleme
-        // otomatik/garantili kalsın, "unutma"ya bağlı olmasın.
+        // Silinmiş yazarın avatarı diğer profil alanları gibi maskelenir.
         avatar_url: None,
     })
 }
 
-/// Bir [`core_content::Content`]'i HTTP yanıt DTO'suna çevirir.
-///
-/// `body_html` hesaplanmıyor (`None` kalır) — bu kısa yol yalnızca
-/// `?fields=body_html` desteklemeyen ya da desteklese de talep edilmediği
-/// yollar için (bkz. [`content_summary_with_body_html`]).
-///
-/// **Savunmacı tasarım:** `content.deleted_at.is_some()` burada da
-/// kontrol ediliyor (yalnızca çağıranların — bkz. `get_post`/`update_post`/
-/// `create_post` — zaten hep canlı içerik vermesine güvenmek yerine),
-/// çünkü [`ContentSummary`] genel bir tip ve ileride (Faz 9/12) silinmiş
-/// bir öğeyi listede satır içinde `[deleted]` göstermek isteyen bir
-/// çağıran bu fonksiyonu doğrudan kullanabilsin diye (bkz.
-/// `actos_types::content` modül dokümantasyonu).
-pub(crate) fn content_summary(
-    content: &core_content::Content,
-    id_codec: &IdCodec,
-) -> Result<ContentSummary, Error> {
-    content_summary_full(content, id_codec, None, false)
+/// Batch-load response data for already visible content, then render each item.
+pub(crate) struct ContentDetails<'a> {
+    state: &'a AppState,
+    avatars: HashMap<i64, String>,
+    attachments: HashMap<i64, Vec<Attachment>>,
 }
 
-/// [`content_summary`]'nin ekleri de dolduran hâli.
-///
-/// `ekler` `None` ise DTO'daki alan da `None` kalır — "yüklenmedi" ile
-/// "yok" ayrımı için bkz. `actos_types::content::ContentSummary`.
-///
-/// `body_html` burada da hesaplanmıyor; tekil uçlar (`GET /posts/{id}`,
-/// `GET /comments/{id}`) [`content_summary_with_body_html`]'i kullanıyor.
-pub(crate) fn content_summary_with(
-    content: &core_content::Content,
-    id_codec: &IdCodec,
-    ekler: Option<(&[actos_core::attachment::Attachment], &actos_core::Storage)>,
-) -> Result<ContentSummary, Error> {
-    content_summary_full(content, id_codec, ekler, false)
-}
+impl<'a> ContentDetails<'a> {
+    pub(crate) async fn load<'b>(
+        state: &'a AppState,
+        contents: impl IntoIterator<Item = &'b core_content::Content>,
+        headers: &HeaderMap,
+    ) -> Result<Self, ApiError> {
+        let mut content_ids = Vec::new();
+        let mut author_ids = HashSet::new();
+        for content in contents {
+            if content.deleted_at.is_none() {
+                content_ids.push(content.id);
+            }
+            author_ids.insert(content.author.id);
+            if let Some(preview) = &content.cross_post {
+                author_ids.insert(preview.author.id);
+            }
+        }
 
-/// [`content_summary_with`]'in `body_html`'i her zaman hesaplayan hâli.
-///
-/// Yalnızca tekil-öğe uçları (`GET /posts/{id}`, `GET /comments/{id}`)
-/// çağırır — bkz. `actos_types::content::ContentSummary::body_html`
-/// dokümanı "Nerede dolu döner" gerekçesi. Liste uçları bunun yerine
-/// [`content_summary_with_optional_body_html`]'i kullanır: orada hesaplama
-/// yalnızca istemci `?fields=body_html` ile açıkça istediyse yapılır.
-pub(crate) fn content_summary_with_body_html(
-    content: &core_content::Content,
-    id_codec: &IdCodec,
-    ekler: Option<(&[actos_core::attachment::Attachment], &actos_core::Storage)>,
-) -> Result<ContentSummary, Error> {
-    content_summary_full(content, id_codec, ekler, true)
-}
+        let author_ids: Vec<_> = author_ids.into_iter().collect();
+        let (avatars, attachments) = tokio::try_join!(
+            actos_core::actor::avatar_keys_for(state.db(), &author_ids),
+            attachment::list_for_contents(state.db(), &content_ids),
+        )
+        .map_err(|e| ApiError::new(e).with_request_id(headers))?;
 
-/// Liste öğeleri için: `body_html` yalnızca `include_body_html` `true` ise
-/// hesaplanır. Çağıran bunu `selected_fields`'in `"body_html"` içerip
-/// içermediğine bakarak belirler (bkz. `crate::routes::posts::
-/// list_actor_posts`).
-pub(crate) fn content_summary_with_optional_body_html(
-    content: &core_content::Content,
-    id_codec: &IdCodec,
-    include_body_html: bool,
-) -> Result<ContentSummary, Error> {
-    content_summary_full(content, id_codec, None, include_body_html)
-}
+        let mut by_content: HashMap<i64, Vec<Attachment>> = HashMap::new();
+        for attachment in attachments {
+            by_content
+                .entry(attachment.content_id)
+                .or_default()
+                .push(attachment);
+        }
 
-fn content_summary_full(
-    content: &core_content::Content,
-    id_codec: &IdCodec,
-    ekler: Option<(&[actos_core::attachment::Attachment], &actos_core::Storage)>,
-    include_body_html: bool,
-) -> Result<ContentSummary, Error> {
-    let attachments = match ekler {
-        None => None,
-        Some((liste, storage)) => Some(
-            liste
-                .iter()
-                .map(|ek| attachment_response(ek, id_codec, storage))
-                .collect::<Result<Vec<_>, Error>>()?,
-        ),
-    };
-    content_summary_inner(content, id_codec, attachments, include_body_html)
+        Ok(Self {
+            state,
+            avatars: avatars.into_iter().collect(),
+            attachments: by_content,
+        })
+    }
+
+    pub(crate) fn summary(
+        &self,
+        content: &core_content::Content,
+        include_body_html: bool,
+    ) -> Result<ContentSummary, Error> {
+        let attachments = self
+            .attachments
+            .get(&content.id)
+            .into_iter()
+            .flatten()
+            .map(|attachment| {
+                attachment_response(attachment, self.state.id_codec(), self.state.storage())
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+
+        content_summary(content, self, attachments, include_body_html)
+    }
+
+    fn avatar_url(&self, author_id: i64) -> Option<String> {
+        self.avatars
+            .get(&author_id)
+            .map(|key| self.state.storage().public_url(key))
+    }
 }
 
 /// Bir [`actos_core::attachment::Attachment`]'i yanıt DTO'suna çevirir.
@@ -389,7 +374,7 @@ fn attachment_response(
 ///
 /// Silinmiş içerik için ayrı bir dal YOK: `body` çağıran tarafından zaten
 /// maskelenmiş (`"[deleted]"`) olarak geliyor (bkz.
-/// `content_summary_inner`) — bu fonksiyon her zaman aynı iki yoldan
+/// `content_summary`) — bu fonksiyon her zaman aynı iki yoldan
 /// birini işlettiği için `body_html`'in `body` ile birebir aynı maskeleme
 /// kuralına tabi olması otomatik garanti ediliyor, özel bir "silinmişse"
 /// kontrolüne gerek kalmıyor.
@@ -421,27 +406,23 @@ fn escape_plain_body_html(body: &str) -> String {
     format!("<p>{escaped}</p>")
 }
 
-fn content_summary_inner(
+fn content_summary(
     content: &core_content::Content,
-    id_codec: &IdCodec,
-    attachments: Option<Vec<actos_types::upload::UploadResponse>>,
+    details: &ContentDetails<'_>,
+    attachments: Vec<actos_types::upload::UploadResponse>,
     include_body_html: bool,
 ) -> Result<ContentSummary, Error> {
+    let id_codec = details.state.id_codec();
     let id = id_codec.encode::<ContentIdKind>(content.id)?;
 
-    // `avatar_url` burada bilerek her zaman `None`: `content.author`
-    // (`ActorRecord`) avatar taşımıyor — bkz. `actos_core::auth::
-    // AuthenticatedActor` dokümanındaki gerekçe (`ActorRecord`,
-    // `crate::comment`/`crate::interaction`/`crate::feed`/`crate::search`
-    // gibi avatarı hiç bilmeyen birçok sorgu tarafından da paylaşılıyor).
-    // Yani bir içeriğin yazarının avatarını göstermek bu görevin kapsamı
-    // dışında bırakıldı; profil odaklı uçlar (`GET /actors/{username}`,
-    // `GET /auth/whoami`, takipçi/takip/keşif listeleri) avatarı doğru
-    // taşıyor.
     let author = if content.author_deleted {
         masked_actor_summary(&content.author, id_codec)?
     } else {
-        actor_summary(&content.author, None, id_codec)?
+        actor_summary(
+            &content.author,
+            details.avatar_url(content.author.id),
+            id_codec,
+        )?
     };
 
     let deleted = content.deleted_at.is_some();
@@ -481,7 +462,11 @@ fn content_summary_inner(
             author: if preview.author_deleted {
                 masked_actor_summary(&preview.author, id_codec)?
             } else {
-                actor_summary(&preview.author, None, id_codec)?
+                actor_summary(
+                    &preview.author,
+                    details.avatar_url(preview.author.id),
+                    id_codec,
+                )?
             },
             community: preview
                 .community
@@ -508,7 +493,7 @@ fn content_summary_inner(
         comment_count: content.comment_count,
         created_at: content.created_at.to_rfc3339(),
         edited_at: content.edited_at.map(|t| t.to_rfc3339()),
-        attachments,
+        attachments: Some(attachments),
         deleted,
         is_cross_post: content.cross_post_source_id.is_some(),
         cross_post,
@@ -687,11 +672,9 @@ async fn create_post(
     .await
     .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
-    let ekler = actos_core::attachment::list_for_content(state.db(), content.id)
-        .await
-        .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
-
-    let summary = content_summary_with(&content, state.id_codec(), Some((&ekler, state.storage())))
+    let details = ContentDetails::load(&state, [&content], &headers).await?;
+    let summary = details
+        .summary(&content, false)
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     let location = format!("/posts/{}", summary.id);
@@ -764,17 +747,10 @@ async fn get_post(
         .await
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
-    let ekler = actos_core::attachment::list_for_content(state.db(), content_id)
-        .await
+    let details = ContentDetails::load(&state, [&content], &headers).await?;
+    let summary = details
+        .summary(&content, true)
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
-
-    // Tekil uç: `body_html` `?fields=`'ten bağımsız her zaman hesaplanır
-    // (bkz. `actos_types::content::ContentSummary::body_html` "Nerede dolu
-    // döner"); `?fields=` yalnızca sonraki `apply_fields` adımında hangi
-    // anahtarların yanıta gireceğini daraltır.
-    let summary =
-        content_summary_with_body_html(&content, state.id_codec(), Some((&ekler, state.storage())))
-            .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     let selected_fields = fields::parse_fields(query.fields.as_deref());
     let json = fields::apply_fields(&summary, selected_fields.as_deref(), &headers)?;
@@ -795,7 +771,8 @@ async fn get_post(
     ),
     request_body = UpdatePostRequest,
     responses(
-        (status = 200, description = "Updated post", body = ContentSummary),
+        (status = 200, description = "Updated post with attachments and rendered HTML", body = ContentSummary),
+        ValidationFailed,
         Unauthorized,
         Forbidden,
         NotFound,
@@ -824,12 +801,15 @@ async fn update_post(
         current.actor.id,
         req.title,
         req.body,
+        req.tags.as_deref(),
         &viewer_communities,
     )
     .await
     .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
-    let summary = content_summary(&content, state.id_codec())
+    let details = ContentDetails::load(&state, [&content], &headers).await?;
+    let summary = details
+        .summary(&content, true)
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     Ok(Json(summary))
@@ -924,16 +904,14 @@ async fn list_actor_posts(
     let selected_fields = fields::parse_fields(query.fields.as_deref());
     let include_body_html = fields::wants_body_html(selected_fields.as_deref());
 
+    let details = ContentDetails::load(&state, &page.items, &headers).await?;
     let posts = page
         .items
         .iter()
         .map(|content| {
-            let summary = content_summary_with_optional_body_html(
-                content,
-                state.id_codec(),
-                include_body_html,
-            )
-            .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+            let summary = details
+                .summary(content, include_body_html)
+                .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
             fields::apply_fields(&summary, selected_fields.as_deref(), &headers)
         })
         .collect::<Result<Vec<Value>, ApiError>>()?;
