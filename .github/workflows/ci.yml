@@ -103,11 +103,14 @@ jobs:
   audit:
     name: cargo-audit
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install cargo-audit
+        run: cargo install --locked --version 0.22.2 cargo-audit
+      - name: Audit Cargo.lock
+        run: cargo audit --file Cargo.lock
 
   image:
     name: imaj derle ve yayınla
