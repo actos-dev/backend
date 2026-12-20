@@ -242,6 +242,8 @@ workflow'u onu istiyor); istersen oraya manuel onay kuralı ekle.
   sunucuya SSH ile girip imajı çeker ve `compose up -d --wait` koşar.
   Sonunda `https://api.actos.com.tr/health/ready`'ye duman testi atar.
 
+CI ve üretim Compose dosyaları MinIO ile `mc` imajlarını [GHCR aynasındaki](https://github.com/netvark/minio-docker-build) içerik digest’lerine sabitler. İmaj güncellemelerinde iki Compose dosyasını birlikte güncelle.
+
 Frontend deposunda aynı desen iki iş akışıyla uygulanır:
 
 - `frontend/.github/workflows/ci.yml` — `check` (lint, typecheck, test,
