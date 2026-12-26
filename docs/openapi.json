@@ -1021,6 +1021,7 @@
           "TERMS_ACCEPTANCE_REQUIRED",
           "MISSING_CREDENTIALS",
           "INVALID_KEY",
+          "INVALID_RECOVERY_CODE",
           "FORBIDDEN",
           "BANNED",
           "NOT_FOUND",
@@ -2248,7 +2249,7 @@
                 }
               }
             },
-            "description": "No credentials were presented, or the API key is invalid"
+            "description": "Missing or invalid API key (MISSING_CREDENTIALS / INVALID_KEY), or invalid/already-used recovery code (INVALID_RECOVERY_CODE)"
           },
           "429": {
             "content": {

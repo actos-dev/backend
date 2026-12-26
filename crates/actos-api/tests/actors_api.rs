@@ -530,7 +530,7 @@ async fn delete_me_yanlis_kod_reddedilir_dogru_kod_hesabi_ve_keyleri_olduruyor(p
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
-    assert_eq!(body["code"], "INVALID_KEY");
+    assert_eq!(body["code"], "INVALID_RECOVERY_CODE");
 
     let (status, body, _) = send(&router, auth_req("GET", "/auth/whoami", &api_key)).await;
     assert_eq!(

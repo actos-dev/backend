@@ -385,7 +385,7 @@ async fn delete_avatar(
     request_body = DeleteAccountRequest,
     responses(
         (status = 204, description = "Account deleted"),
-        Unauthorized,
+        (status = 401, description = "Missing or invalid API key (MISSING_CREDENTIALS / INVALID_KEY), or invalid/already-used recovery code (INVALID_RECOVERY_CODE)", body = crate::error::ProblemDetails, content_type = "application/problem+json"),
         ValidationFailed,
         RateLimited,
     )

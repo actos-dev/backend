@@ -207,7 +207,7 @@ distinction. `code` is always `SCREAMING_SNAKE_CASE` (see
 `actos_types::ErrorCode`'s `serde` representation — the Rust-side variant
 names are `PascalCase`, not what goes over the wire as JSON). Known
 values: `VALIDATION_FAILED`, `TERMS_ACCEPTANCE_REQUIRED`, `MISSING_CREDENTIALS`, `INVALID_KEY`,
-`FORBIDDEN`, `BANNED`, `NOT_FOUND`, `GONE`, `CONFLICT`, `RATE_LIMITED`,
+`INVALID_RECOVERY_CODE`, `FORBIDDEN`, `BANNED`, `NOT_FOUND`, `GONE`, `CONFLICT`, `RATE_LIMITED`,
 `UNSUPPORTED_MEDIA`, `INVALID_CURSOR`, `INTERNAL`.
 
 ## 8. Rate limiting

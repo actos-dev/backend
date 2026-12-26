@@ -21,6 +21,9 @@ pub enum Error {
     #[error("API key is invalid or revoked")]
     InvalidKey,
 
+    #[error("recovery code is invalid or already used")]
+    InvalidRecoveryCode,
+
     #[error("you are not authorized to perform this action")]
     Forbidden,
 
@@ -74,6 +77,7 @@ impl Error {
             Self::TermsAcceptanceRequired => ErrorCode::TermsAcceptanceRequired,
             Self::MissingCredentials => ErrorCode::MissingCredentials,
             Self::InvalidKey => ErrorCode::InvalidKey,
+            Self::InvalidRecoveryCode => ErrorCode::InvalidRecoveryCode,
             Self::Forbidden => ErrorCode::Forbidden,
             Self::Banned => ErrorCode::Banned,
             Self::NotFound(_) => ErrorCode::NotFound,

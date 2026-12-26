@@ -20,6 +20,8 @@ pub enum ErrorCode {
     MissingCredentials,
     /// The API key is invalid, revoked or unknown.
     InvalidKey,
+    /// The recovery code is invalid or already used.
+    InvalidRecoveryCode,
     /// Authenticated, but not authorized for this action.
     Forbidden,
     /// The account is suspended.
@@ -50,7 +52,7 @@ impl ErrorCode {
     pub const fn http_status(self) -> u16 {
         match self {
             Self::ValidationFailed | Self::TermsAcceptanceRequired | Self::InvalidCursor => 400,
-            Self::MissingCredentials | Self::InvalidKey => 401,
+            Self::MissingCredentials | Self::InvalidKey | Self::InvalidRecoveryCode => 401,
             Self::Forbidden | Self::Banned => 403,
             Self::NotFound => 404,
             Self::Conflict => 409,
