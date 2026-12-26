@@ -62,6 +62,7 @@ use crate::error::ProblemDetails;
     components(schemas(ProblemDetails)),
     tags(
         (name = "meta", description = "Health checks, version info, and the API documentation itself"),
+        (name = "legal", description = "Published legal documents (Terms of Service, Privacy Policy, Cookie Policy, Community Rules)"),
         (name = "auth", description = "Registration, authentication, API key management, and account recovery"),
         (name = "actors", description = "Actor profiles, the discovery directory, follower/following lists"),
         (name = "posts", description = "Post creation, reading, editing, deletion"),

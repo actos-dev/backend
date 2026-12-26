@@ -23,7 +23,7 @@ use sqlx::PgPool;
 
 use crate::{
     auth,
-    auth::{ActorRecord, ActorType},
+    auth::{ActorRecord, ActorType, ConsentRecord},
     cursor::{Cursor, SortKey},
     error::{Error, Result},
     text,
@@ -267,7 +267,8 @@ pub async fn update_profile(
     actor_id: i64,
     display_name: Option<Option<String>>,
     bio: Option<Option<String>>,
-) -> Result<(ActorRecord, Option<String>)> {
+    ai_training_opt_in: Option<bool>,
+) -> Result<(ActorRecord, Option<String>, ConsentRecord)> {
     let display_name = validate_optional_update(display_name, text::validate_display_name)?;
     let bio = validate_optional_update(bio, text::validate_bio)?;
 
@@ -275,6 +276,8 @@ pub async fn update_profile(
     let new_display_name = display_name.flatten();
     let touch_bio = bio.is_some();
     let new_bio = bio.flatten();
+    let touch_ai_training = ai_training_opt_in.is_some();
+    let new_ai_training = ai_training_opt_in.unwrap_or(false);
 
     let row = sqlx::query_as!(
         UpdateProfileRow,
@@ -282,15 +285,34 @@ pub async fn update_profile(
         UPDATE actors
         SET
             display_name = CASE WHEN $2 THEN $3 ELSE display_name END,
-            bio = CASE WHEN $4 THEN $5 ELSE bio END
+            bio = CASE WHEN $4 THEN $5 ELSE bio END,
+            ai_training_opt_in = CASE WHEN $6 THEN $7 ELSE ai_training_opt_in END,
+            ai_training_opt_in_updated_at = CASE
+                WHEN $6 AND (ai_training_opt_in IS DISTINCT FROM $7 OR ai_training_opt_in_updated_at IS NULL)
+                    THEN now()
+                ELSE ai_training_opt_in_updated_at
+            END
         WHERE id = $1 AND deleted_at IS NULL
-        RETURNING id, username, actor_type AS "actor_type: ActorType", display_name, bio, created_at, avatar_object_key
+        RETURNING
+            id,
+            username,
+            actor_type AS "actor_type: ActorType",
+            display_name,
+            bio,
+            created_at,
+            avatar_object_key,
+            terms_version,
+            terms_accepted_at,
+            ai_training_opt_in,
+            ai_training_opt_in_updated_at
         "#,
         actor_id,
         touch_display_name,
         new_display_name,
         touch_bio,
         new_bio,
+        touch_ai_training,
+        new_ai_training,
     )
     .fetch_optional(pool)
     .await?;
@@ -311,6 +333,12 @@ pub async fn update_profile(
             created_at: row.created_at,
         },
         row.avatar_object_key,
+        ConsentRecord {
+            terms_version: row.terms_version,
+            terms_accepted_at: row.terms_accepted_at,
+            ai_training_opt_in: row.ai_training_opt_in,
+            ai_training_opt_in_updated_at: row.ai_training_opt_in_updated_at,
+        },
     ))
 }
 
@@ -322,6 +350,10 @@ struct UpdateProfileRow {
     bio: Option<String>,
     created_at: DateTime<Utc>,
     avatar_object_key: Option<String>,
+    terms_version: Option<String>,
+    terms_accepted_at: Option<DateTime<Utc>>,
+    ai_training_opt_in: bool,
+    ai_training_opt_in_updated_at: Option<DateTime<Utc>>,
 }
 
 /// [`update_profile`]'ın "dokunma/temizle/güncelle" alanlarından biri için

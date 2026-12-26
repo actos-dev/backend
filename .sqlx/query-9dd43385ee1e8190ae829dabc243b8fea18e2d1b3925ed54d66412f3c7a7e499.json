@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        INSERT INTO actors (username, actor_type, display_name)\n        VALUES ($1, $2, $3)\n        RETURNING id, username, actor_type AS \"actor_type: ActorType\", display_name, bio, created_at\n        ",
+  "query": "\n        INSERT INTO actors (\n            username,\n            actor_type,\n            display_name,\n            terms_version,\n            terms_accepted_at,\n            ai_training_opt_in,\n            ai_training_opt_in_updated_at\n        )\n        VALUES ($1, $2, $3, $4, now(), $5, CASE WHEN $5 THEN now() ELSE NULL END)\n        RETURNING\n            id,\n            username,\n            actor_type AS \"actor_type: ActorType\",\n            display_name,\n            bio,\n            created_at,\n            terms_version,\n            terms_accepted_at,\n            ai_training_opt_in,\n            ai_training_opt_in_updated_at\n        ",
   "describe": {
     "columns": [
       {
@@ -83,6 +83,50 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "terms_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "terms_version"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "terms_accepted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "terms_accepted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "ai_training_opt_in",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "ai_training_opt_in"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "ai_training_opt_in_updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "ai_training_opt_in_updated_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -104,7 +148,9 @@
             }
           }
         },
-        "Text"
+        "Text",
+        "Text",
+        "Bool"
       ]
     },
     "nullable": [
@@ -113,8 +159,12 @@
       false,
       true,
       true,
-      false
+      false,
+      true,
+      true,
+      false,
+      true
     ]
   },
-  "hash": "ea750a7c2c36eb73050d8592569e0a6b9a7f2fa0947b0f5b408c10cf8dfeaa4f"
+  "hash": "9dd43385ee1e8190ae829dabc243b8fea18e2d1b3925ed54d66412f3c7a7e499"
 }

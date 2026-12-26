@@ -33,7 +33,7 @@ fn split_key(raw: &str) -> (&str, &str, &str) {
 async fn kayıt_olunca_dönen_key_ile_authenticate_başarılı(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let reg = auth::register(&pool, "alice", ActorType::Human, Some("Alice")).await?;
+    let reg = auth::register(&pool, "alice", ActorType::Human, Some("Alice"), true, false).await?;
     assert_eq!(reg.actor.username, "alice");
     assert_eq!(reg.actor.display_name.as_deref(), Some("Alice"));
     assert_eq!(reg.recovery_codes.len(), auth::RECOVERY_CODE_COUNT);
@@ -50,12 +50,12 @@ async fn kayıt_olunca_dönen_key_ile_authenticate_başarılı(
 async fn aynı_kullanıcı_adı_ikinci_kez_çakışma_veriyor(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    auth::register(&pool, "bob", ActorType::Human, None).await?;
-    let second = auth::register(&pool, "bob", ActorType::Human, None).await;
+    auth::register(&pool, "bob", ActorType::Human, None, true, false).await?;
+    let second = auth::register(&pool, "bob", ActorType::Human, None, true, false).await;
     assert!(matches!(second, Err(Error::Conflict(_))));
 
     // citext: büyük/küçük harf farkı da çakışma sayılmalı.
-    let third = auth::register(&pool, "BOB", ActorType::Human, None).await;
+    let third = auth::register(&pool, "BOB", ActorType::Human, None, true, false).await;
     assert!(matches!(
         third,
         Err(Error::Conflict(_)) | Err(Error::Validation(_))
@@ -69,15 +69,15 @@ async fn geçersiz_kullanıcı_adı_doğrulama_hatası_veriyor(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     assert!(matches!(
-        auth::register(&pool, "ab", ActorType::Human, None).await,
+        auth::register(&pool, "ab", ActorType::Human, None, true, false).await,
         Err(Error::Validation(_))
     ));
     assert!(matches!(
-        auth::register(&pool, "Kullanici", ActorType::Human, None).await,
+        auth::register(&pool, "Kullanici", ActorType::Human, None, true, false).await,
         Err(Error::Validation(_))
     ));
     assert!(matches!(
-        auth::register(&pool, "admin", ActorType::Human, None).await,
+        auth::register(&pool, "admin", ActorType::Human, None, true, false).await,
         Err(Error::Validation(_))
     ));
 
@@ -112,7 +112,7 @@ async fn bozuk_veya_uydurma_key_invalid_key_veriyor(
 async fn iptal_edilmiş_key_invalid_key_veriyor(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let reg = auth::register(&pool, "carol", ActorType::Human, None).await?;
+    let reg = auth::register(&pool, "carol", ActorType::Human, None, true, false).await?;
     let keys = auth::list_keys(&pool, reg.actor.id).await?;
     let key_id = keys[0].id;
 
@@ -130,8 +130,8 @@ async fn iptal_edilmiş_key_invalid_key_veriyor(
 async fn başka_actorün_secretıyla_üretilmiş_sahte_key_invalid_key_veriyor(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let dave = auth::register(&pool, "dave", ActorType::Human, None).await?;
-    let erin = auth::register(&pool, "erin", ActorType::Human, None).await?;
+    let dave = auth::register(&pool, "dave", ActorType::Human, None, true, false).await?;
+    let erin = auth::register(&pool, "erin", ActorType::Human, None, true, false).await?;
 
     // dave'in gerçek key_id'si + erin'in secret'i: key_id veritabanında var
     // (satır bulunur), ama secret_hash eşleşmez.
@@ -151,7 +151,7 @@ async fn başka_actorün_secretıyla_üretilmiş_sahte_key_invalid_key_veriyor(
 async fn silinmiş_actorün_key_i_invalid_key_veriyor(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let reg = auth::register(&pool, "faye", ActorType::Human, None).await?;
+    let reg = auth::register(&pool, "faye", ActorType::Human, None, true, false).await?;
 
     sqlx::query!(
         r#"UPDATE actors SET deleted_at = now() WHERE id = $1"#,
@@ -174,8 +174,8 @@ async fn silinmiş_actorün_key_i_invalid_key_veriyor(
 async fn banlı_actor_doğrulanıyor_ama_işaretleniyor(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let admin = auth::register(&pool, "modadmin", ActorType::Human, None).await?;
-    let victim = auth::register(&pool, "banneduser", ActorType::Human, None).await?;
+    let admin = auth::register(&pool, "modadmin", ActorType::Human, None, true, false).await?;
+    let victim = auth::register(&pool, "banneduser", ActorType::Human, None, true, false).await?;
 
     sqlx::query!(
         r#"
@@ -204,8 +204,9 @@ async fn banlı_actor_doğrulanıyor_ama_işaretleniyor(
 async fn süresi_dolmuş_ban_authenticate_i_engellemiyor(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let admin = auth::register(&pool, "modadmin2", ActorType::Human, None).await?;
-    let victim = auth::register(&pool, "formerlybanned", ActorType::Human, None).await?;
+    let admin = auth::register(&pool, "modadmin2", ActorType::Human, None, true, false).await?;
+    let victim =
+        auth::register(&pool, "formerlybanned", ActorType::Human, None, true, false).await?;
 
     sqlx::query!(
         r#"
@@ -234,7 +235,7 @@ async fn süresi_dolmuş_ban_authenticate_i_engellemiyor(
 async fn ikinci_key_üretilir_biri_iptal_edilince_diğeri_çalışmaya_devam_eder(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let reg = auth::register(&pool, "frank", ActorType::Human, None).await?;
+    let reg = auth::register(&pool, "frank", ActorType::Human, None, true, false).await?;
     let (second_key, second_plain) = auth::issue_key(&pool, reg.actor.id, Some("cli")).await?;
 
     auth::authenticate(&pool, &reg.api_key).await?;
@@ -259,8 +260,8 @@ async fn ikinci_key_üretilir_biri_iptal_edilince_diğeri_çalışmaya_devam_ede
 async fn başkasının_key_ini_iptal_etmek_notfound_veriyor_key_çalışmaya_devam_eder(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let victim = auth::register(&pool, "grace", ActorType::Human, None).await?;
-    let attacker = auth::register(&pool, "henry", ActorType::Human, None).await?;
+    let victim = auth::register(&pool, "grace", ActorType::Human, None, true, false).await?;
+    let attacker = auth::register(&pool, "henry", ActorType::Human, None, true, false).await?;
 
     let victim_keys = auth::list_keys(&pool, victim.actor.id).await?;
     let victim_key_id = victim_keys[0].id;
@@ -277,7 +278,7 @@ async fn başkasının_key_ini_iptal_etmek_notfound_veriyor_key_çalışmaya_dev
 async fn iptal_edilmiş_key_tekrar_iptal_edilince_hata_vermez(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let reg = auth::register(&pool, "ivan", ActorType::Human, None).await?;
+    let reg = auth::register(&pool, "ivan", ActorType::Human, None, true, false).await?;
     let keys = auth::list_keys(&pool, reg.actor.id).await?;
     let key_id = keys[0].id;
 
@@ -291,7 +292,7 @@ async fn iptal_edilmiş_key_tekrar_iptal_edilince_hata_vermez(
 async fn touch_key_last_used_atı_günceller_ama_bir_dakika_içinde_tekrar_güncellemez(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let reg = auth::register(&pool, "oscar", ActorType::Human, None).await?;
+    let reg = auth::register(&pool, "oscar", ActorType::Human, None, true, false).await?;
     let keys = auth::list_keys(&pool, reg.actor.id).await?;
     let key_id = keys[0].id;
     assert!(keys[0].last_used_at.is_none());
@@ -317,7 +318,7 @@ async fn touch_key_last_used_atı_günceller_ama_bir_dakika_içinde_tekrar_günc
 async fn kurtarma_geçerli_kod_yeni_key_veriyor_aynı_kod_ikinci_kez_çalışmıyor(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let reg = auth::register(&pool, "julia", ActorType::Human, None).await?;
+    let reg = auth::register(&pool, "julia", ActorType::Human, None, true, false).await?;
     let code = reg.recovery_codes[0].clone();
 
     let (new_key, remaining) = auth::recover(&pool, "julia", &code).await?;
@@ -334,7 +335,7 @@ async fn kurtarma_geçerli_kod_yeni_key_veriyor_aynı_kod_ikinci_kez_çalışmı
 async fn kurtarma_yanlış_kod_ve_olmayan_kullanıcı_aynı_hatayı_veriyor(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let reg = auth::register(&pool, "kayla", ActorType::Human, None).await?;
+    let reg = auth::register(&pool, "kayla", ActorType::Human, None, true, false).await?;
 
     let wrong_code = auth::recover(&pool, "kayla", "0000-0000-0000").await;
     assert!(matches!(wrong_code, Err(Error::InvalidKey)));
@@ -347,8 +348,8 @@ async fn kurtarma_yanlış_kod_ve_olmayan_kullanıcı_aynı_hatayı_veriyor(
 
 #[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
 async fn banlı_actor_kurtarma_yapamıyor(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
-    let admin = auth::register(&pool, "modadmin3", ActorType::Human, None).await?;
-    let victim = auth::register(&pool, "kevin", ActorType::Human, None).await?;
+    let admin = auth::register(&pool, "modadmin3", ActorType::Human, None, true, false).await?;
+    let victim = auth::register(&pool, "kevin", ActorType::Human, None, true, false).await?;
 
     sqlx::query!(
         r#"
@@ -371,7 +372,7 @@ async fn banlı_actor_kurtarma_yapamıyor(pool: PgPool) -> Result<(), Box<dyn st
 async fn kurtarma_kodları_yenilenince_eskiler_çalışmıyor(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let reg = auth::register(&pool, "laura", ActorType::Human, None).await?;
+    let reg = auth::register(&pool, "laura", ActorType::Human, None, true, false).await?;
     let old_code = reg.recovery_codes[0].clone();
 
     let new_codes = auth::regenerate_recovery_codes(&pool, reg.actor.id).await?;
@@ -391,13 +392,13 @@ async fn kurtarma_doğrulama_sayısı_kalan_kod_sayısından_bağımsız(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Bir hesapta kodların 9'u tükensin, yalnızca 1 tanesi kalsın.
-    let almost_empty = auth::register(&pool, "penny", ActorType::Human, None).await?;
+    let almost_empty = auth::register(&pool, "penny", ActorType::Human, None, true, false).await?;
     for code in &almost_empty.recovery_codes[..9] {
         auth::recover(&pool, "penny", code).await?;
     }
 
     // Başka bir hesapta kodların tamamı (10'u da) hâlâ kullanılmamış.
-    auth::register(&pool, "quinn", ActorType::Human, None).await?;
+    auth::register(&pool, "quinn", ActorType::Human, None, true, false).await?;
 
     // Ölçüm süre değil, `auth::recovery_verification_count()` sayacı
     // üzerinden yapılıyor — süre gürültülü, sayaç değil (bkz.
@@ -440,8 +441,8 @@ async fn eşzamanlı_aynı_kullanıcı_adı_kaydında_yarım_kayıt_kalmıyor(
     let pool_b = pool.clone();
 
     let (res_a, res_b) = tokio::join!(
-        auth::register(&pool_a, "raceuser", ActorType::Human, None),
-        auth::register(&pool_b, "raceuser", ActorType::Human, None),
+        auth::register(&pool_a, "raceuser", ActorType::Human, None, true, false),
+        auth::register(&pool_b, "raceuser", ActorType::Human, None, true, false),
     );
 
     let winner = match (res_a, res_b) {
@@ -486,7 +487,7 @@ async fn eşzamanlı_aynı_kullanıcı_adı_kaydında_yarım_kayıt_kalmıyor(
 async fn grant_permission_sonrası_authenticate_izni_görüyor(
     pool: PgPool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let reg = auth::register(&pool, "mia", ActorType::Human, None).await?;
+    let reg = auth::register(&pool, "mia", ActorType::Human, None, true, false).await?;
 
     // Başlangıçta hiç izin yok.
     let authed = auth::authenticate(&pool, &reg.api_key).await?;
@@ -526,7 +527,7 @@ async fn grant_permission_sonrası_authenticate_izni_görüyor(
     }));
 
     // Aynı izni başka bir granter ile tekrar vermek upsert: satır çoğalmaz.
-    let granter = auth::register(&pool, "nora", ActorType::Human, None).await?;
+    let granter = auth::register(&pool, "nora", ActorType::Human, None, true, false).await?;
     auth::grant_permission(
         &pool,
         reg.actor.id,

@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use actos_core::Error;
-use actos_types::ErrorCode;
+use actos_types::{
+    ErrorCode,
+    legal::{CURRENT_LEGAL_VERSION, LegalProblemLinks},
+};
 use axum::{
     Json,
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -99,6 +102,9 @@ pub(crate) struct ProblemDetails {
     /// Request id, for support and debugging.
     #[serde(skip_serializing_if = "Option::is_none")]
     request_id: Option<String>,
+    /// Links to legal documents, populated on `TERMS_ACCEPTANCE_REQUIRED` responses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legal: Option<LegalProblemLinks>,
 }
 
 impl IntoResponse for ApiError {
@@ -123,6 +129,19 @@ impl IntoResponse for ApiError {
             );
         }
 
+        let legal = if code == ErrorCode::TermsAcceptanceRequired {
+            Some(LegalProblemLinks {
+                version: CURRENT_LEGAL_VERSION.to_owned(),
+                api_url: "/legal".to_owned(),
+                terms: "https://actos.com.tr/terms".to_owned(),
+                privacy: "https://actos.com.tr/privacy".to_owned(),
+                cookies: "https://actos.com.tr/cookies".to_owned(),
+                rules: "https://actos.com.tr/rules".to_owned(),
+            })
+        } else {
+            None
+        };
+
         let body = ProblemDetails {
             type_uri: format!("https://docs.actos.dev/errors/{}", slug(code)),
             title: title_for(code).to_owned(),
@@ -130,6 +149,7 @@ impl IntoResponse for ApiError {
             detail: self.inner.public_detail(),
             code,
             request_id: self.request_id.clone(),
+            legal,
         };
 
         let mut response = (status, Json(body)).into_response();
@@ -155,6 +175,7 @@ impl IntoResponse for ApiError {
 const fn title_for(code: ErrorCode) -> &'static str {
     match code {
         ErrorCode::ValidationFailed => "Input failed validation",
+        ErrorCode::TermsAcceptanceRequired => "Terms acceptance required",
         ErrorCode::MissingCredentials => "No credentials provided",
         ErrorCode::InvalidKey => "API key is invalid",
         ErrorCode::Forbidden => "Not authorized",
@@ -244,12 +265,39 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn terms_acceptance_required_includes_legal_links() {
+        let (status, body, headers) = body_of(ApiError::new(Error::TermsAcceptanceRequired)).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["code"], "TERMS_ACCEPTANCE_REQUIRED");
+        assert_eq!(body["status"], 400);
+        assert_eq!(body["title"], "Terms acceptance required");
+        assert_eq!(
+            body["type"],
+            "https://docs.actos.dev/errors/terms-acceptance-required"
+        );
+        assert_eq!(body["legal"]["version"], CURRENT_LEGAL_VERSION);
+        assert_eq!(body["legal"]["api_url"], "/legal");
+        assert_eq!(body["legal"]["terms"], "https://actos.com.tr/terms");
+        assert_eq!(body["legal"]["privacy"], "https://actos.com.tr/privacy");
+        assert_eq!(body["legal"]["cookies"], "https://actos.com.tr/cookies");
+        assert_eq!(body["legal"]["rules"], "https://actos.com.tr/rules");
+        assert_eq!(
+            headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/problem+json")
+        );
+    }
+
     #[test]
     fn her_hata_kodu_bir_baslik_ve_slug_uretir() {
         // Yeni bir ErrorCode eklenirse `title_for` derlenmez (non_exhaustive
         // değil); bu test de slug üretiminin bozulmadığını doğrular.
         for code in [
             ErrorCode::ValidationFailed,
+            ErrorCode::TermsAcceptanceRequired,
             ErrorCode::MissingCredentials,
             ErrorCode::InvalidKey,
             ErrorCode::Forbidden,

@@ -96,7 +96,7 @@ async fn run(username: &str) -> Result<Outcome, Box<dyn std::error::Error>> {
     // mı"na bakar) — o durumda operatörün `permissions`'a satırı elle
     // eklemesi gerekir. Script tek seferlik ve elle çalıştırıldığı için bu
     // trade-off kabul edilebilir.
-    let registration = auth::register(&pool, username, ActorType::Human, None).await?;
+    let registration = auth::register(&pool, username, ActorType::Human, None, true, false).await?;
 
     // Platformun ilk admin'i, global kapsamda **tüm** izinleri alır —
     // topluluk-kapsamlı (`member.invite`/`approve`/`kick`) olanlar hariç:

@@ -67,6 +67,12 @@ pub struct ServerConfig {
     /// (bkz. `crate::moderation::run_pending_jobs`). Sıfır = iş hiç
     /// başlatılmaz.
     pub moderation_job_interval: Duration,
+    /// Interval for the soft-deleted media purge job (see
+    /// `crate::media_cleanup::purge_deleted_media`). Zero disables the job.
+    pub media_purge_interval: Duration,
+    /// Retention period (in days) before avatars and attachments of soft-deleted
+    /// actors/contents are permanently removed from object storage.
+    pub media_purge_retention_days: u32,
     /// Önümüzde kaç **güvenilir** ters proxy (reverse proxy) olduğu —
     /// `X-Forwarded-For` header'ının IP başına hız sınırlamada ne kadar
     /// güvenilebileceğini belirler.
@@ -238,6 +244,11 @@ impl Config {
                 moderation_job_interval: Duration::from_secs(
                     optional("MODERATION_JOB_INTERVAL_SECS")?.unwrap_or(60),
                 ),
+                // Default 24 hours; 0 disables the background purge job.
+                media_purge_interval: Duration::from_secs(
+                    optional("MEDIA_PURGE_INTERVAL_SECS")?.unwrap_or(24 * 60 * 60),
+                ),
+                media_purge_retention_days: optional("MEDIA_PURGE_RETENTION_DAYS")?.unwrap_or(30),
             },
             database: DatabaseConfig {
                 url: required("DATABASE_URL")?,

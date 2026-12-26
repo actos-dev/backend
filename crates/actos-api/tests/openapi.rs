@@ -54,6 +54,8 @@ fn test_config() -> Config {
             tag_cleanup_interval: std::time::Duration::ZERO,
             hot_score_interval: std::time::Duration::ZERO,
             moderation_job_interval: std::time::Duration::ZERO,
+            media_purge_interval: std::time::Duration::ZERO,
+            media_purge_retention_days: 30,
         },
         database: DatabaseConfig {
             url: String::new(),
@@ -145,6 +147,9 @@ const EXPECTED_PATHS: &[&str] = &[
     "/health/ready",
     "/version",
     "/docs/agent",
+    // legal
+    "/legal",
+    "/legal/{doc}",
     // auth
     "/auth/register",
     "/auth/whoami",

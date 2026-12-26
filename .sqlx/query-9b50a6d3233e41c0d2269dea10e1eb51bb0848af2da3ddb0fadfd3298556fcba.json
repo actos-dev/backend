@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        UPDATE actors\n        SET\n            display_name = CASE WHEN $2 THEN $3 ELSE display_name END,\n            bio = CASE WHEN $4 THEN $5 ELSE bio END\n        WHERE id = $1 AND deleted_at IS NULL\n        RETURNING id, username, actor_type AS \"actor_type: ActorType\", display_name, bio, created_at, avatar_object_key\n        ",
+  "query": "\n        UPDATE actors\n        SET\n            display_name = CASE WHEN $2 THEN $3 ELSE display_name END,\n            bio = CASE WHEN $4 THEN $5 ELSE bio END,\n            ai_training_opt_in = CASE WHEN $6 THEN $7 ELSE ai_training_opt_in END,\n            ai_training_opt_in_updated_at = CASE\n                WHEN $6 AND (ai_training_opt_in IS DISTINCT FROM $7 OR ai_training_opt_in_updated_at IS NULL)\n                    THEN now()\n                ELSE ai_training_opt_in_updated_at\n            END\n        WHERE id = $1 AND deleted_at IS NULL\n        RETURNING\n            id,\n            username,\n            actor_type AS \"actor_type: ActorType\",\n            display_name,\n            bio,\n            created_at,\n            avatar_object_key,\n            terms_version,\n            terms_accepted_at,\n            ai_training_opt_in,\n            ai_training_opt_in_updated_at\n        ",
   "describe": {
     "columns": [
       {
@@ -94,6 +94,50 @@
             "name": "avatar_object_key"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "terms_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "terms_version"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "terms_accepted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "terms_accepted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "ai_training_opt_in",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "ai_training_opt_in"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "ai_training_opt_in_updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "ai_training_opt_in_updated_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -102,7 +146,9 @@
         "Bool",
         "Text",
         "Bool",
-        "Text"
+        "Text",
+        "Bool",
+        "Bool"
       ]
     },
     "nullable": [
@@ -112,8 +158,12 @@
       true,
       true,
       false,
+      true,
+      true,
+      true,
+      false,
       true
     ]
   },
-  "hash": "aea03a666f0b0889ca4eea98c90bce4dc1291fe54695ae2bf2b08b120ef83899"
+  "hash": "9b50a6d3233e41c0d2269dea10e1eb51bb0848af2da3ddb0fadfd3298556fcba"
 }

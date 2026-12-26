@@ -61,6 +61,8 @@ fn test_config() -> Config {
             tag_cleanup_interval: std::time::Duration::ZERO,
             hot_score_interval: std::time::Duration::ZERO,
             moderation_job_interval: std::time::Duration::ZERO,
+            media_purge_interval: std::time::Duration::ZERO,
+            media_purge_retention_days: 30,
         },
         database: DatabaseConfig {
             url: String::new(),
@@ -188,7 +190,7 @@ async fn register(router: &Router, username: &str) -> Value {
         json_req(
             "POST",
             "/auth/register",
-            json!({ "username": username, "actor_type": "human", "display_name": null }),
+            json!({ "username": username, "actor_type": "human", "display_name": null, "accept_terms": true }),
         ),
     )
     .await;
@@ -202,7 +204,7 @@ async fn register(router: &Router, username: &str) -> Value {
 /// bir actor oluşturur. Döner: iç `actor_id`.
 #[allow(clippy::expect_used)]
 async fn seed_actor(pool: &PgPool, username: &str, actor_type: ActorType) -> i64 {
-    core_auth::register(pool, username, actor_type, None)
+    core_auth::register(pool, username, actor_type, None, true, false)
         .await
         .expect("fixture actor oluşturulabilmeli")
         .actor
@@ -399,6 +401,7 @@ async fn patch_me_kismi_guncelleme_dokunma_temizle_guncelle_ayrimi(pool: PgPool)
                 "username": "patch_user",
                 "actor_type": "human",
                 "display_name": "Başlangıç İsim",
+                "accept_terms": true,
             }),
         ),
     )

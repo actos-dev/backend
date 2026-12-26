@@ -1,0 +1,49 @@
+1. SUMMARY
+actos.com.tr uses cookies to keep you signed in and remember the settings
+you choose. There are no analytics, advertising or third-party tracking
+cookies. Because we limit cookies to these functions, we do not show a
+cookie consent banner. If we introduce analytics, advertising or
+third-party tracking cookies, we will show a consent banner and obtain
+your consent before using them.
+
+2. COOKIES USED
+actos_token — Essential / session
+  Lets the server recognise you and keeps you signed in.
+  Set with HttpOnly and SameSite=Lax, plus Secure in production.
+  Retention: The browser session. If you select "Remember me" or sign in
+  after registration, up to 365 days. In those cases closing the browser
+  may leave you signed in.
+
+theme — Preference
+  Your selected theme (system / light / dark / sepia).
+  Retention: 1 year.
+
+actos_locale — Preference
+  Interface language (tr / en).
+  Retention: 1 year.
+
+actos_feed_density — Preference
+  Feed layout (card / compact).
+  Retention: 1 year.
+
+3. BROWSER LOCAL STORAGE
+actos_draft_new_post — Post draft
+  Your browser keeps the draft title, body and tags in localStorage so an
+  accidental refresh does not erase your work. Publishing the post or
+  discarding the draft clears this record.
+
+4. ANDROID APP
+Actos Mobile uses no browser cookies. It stores your API key encrypted on
+your device (flutter_secure_storage). Language, theme and the IDs of
+notifications you have seen are stored locally (shared_preferences).
+
+5. MANAGING COOKIES AND DRAFTS
+You can delete or block cookies in your browser settings. Deleting
+actos_token signs you out. Blocking it prevents you from staying signed
+in. Deleting preference cookies restores the defaults. Clearing site data
+may also delete your unpublished draft.
+
+6. CONTACT
+Operator: Bekir Efe Öztürk, Kahramankazan/Ankara, Türkiye
+Email: efeozturk@pm.me
+Effective date: 2026-12-26

@@ -8,14 +8,14 @@
 
 use actos_core::{
     Error,
-    auth::{self as core_auth, ActorRecord, ActorType, ApiKeyRecord},
+    auth::{self as core_auth, ActorRecord, ActorType, ApiKeyRecord, ConsentRecord},
     community as core_community,
     id::{Actor as ActorIdKind, IdCodec},
 };
 use actos_types::auth::{
-    ActorSummary, ApiKeySummary, CreateKeyRequest, CreateKeyResponse, ListKeysResponse,
-    PermissionSummary, RecoverRequest, RecoverResponse, RegenerateRecoveryCodesResponse,
-    RegisterRequest, RegisterResponse, WhoamiResponse,
+    ActorSummary, ApiKeySummary, ConsentSummary, CreateKeyRequest, CreateKeyResponse,
+    ListKeysResponse, PermissionSummary, RecoverRequest, RecoverResponse,
+    RegenerateRecoveryCodesResponse, RegisterRequest, RegisterResponse, WhoamiResponse,
 };
 use axum::{
     Json,
@@ -123,6 +123,17 @@ fn key_summary(key: &ApiKeyRecord) -> ApiKeySummary {
     }
 }
 
+pub(crate) fn consent_summary(consent: &ConsentRecord) -> ConsentSummary {
+    ConsentSummary {
+        terms_version: consent.terms_version.clone(),
+        terms_accepted_at: consent.terms_accepted_at.map(|t| t.to_rfc3339()),
+        ai_training_opt_in: consent.ai_training_opt_in,
+        ai_training_opt_in_updated_at: consent
+            .ai_training_opt_in_updated_at
+            .map(|t| t.to_rfc3339()),
+    }
+}
+
 // --- Handler'lar ---------------------------------------------------------
 
 /// `POST /auth/register` → `201` + `Location: /actors/{username}`.
@@ -147,6 +158,10 @@ async fn register(
     headers: HeaderMap,
     Json(req): Json<RegisterRequest>,
 ) -> Result<Response, ApiError> {
+    if !req.accept_terms {
+        return Err(ApiError::new(Error::TermsAcceptanceRequired).with_request_id(&headers));
+    }
+
     let actor_type = parse_actor_type(&req.actor_type)
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
@@ -155,6 +170,8 @@ async fn register(
         &req.username,
         actor_type,
         req.display_name.as_deref(),
+        req.accept_terms,
+        req.ai_training_opt_in,
     )
     .await
     .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
@@ -249,6 +266,7 @@ async fn whoami(
         actor,
         permissions,
         key: key_summary(&key),
+        consent: consent_summary(&current.consent),
     }))
 }
 

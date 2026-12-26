@@ -41,7 +41,7 @@ pub enum ResolvedIdentity {
     /// `Authorization` header'ı hiç yoktu.
     Anonymous,
     /// Header vardı, doğrulama başarılı oldu.
-    Authenticated(AuthenticatedActor),
+    Authenticated(Box<AuthenticatedActor>),
     /// Header vardı ama doğrulama başarısız oldu (bozuk anahtar, iptal
     /// edilmiş, banlı hesap, veritabanı hatası...).
     ///
@@ -91,7 +91,7 @@ pub async fn resolve(State(state): State<AppState>, mut req: Request, next: Next
                 let limiter = state.rate_limiter_handle();
                 let key_id = actor.key_id;
                 tokio::spawn(async move { limiter.record_key_use(key_id).await });
-                ResolvedIdentity::Authenticated(actor)
+                ResolvedIdentity::Authenticated(Box::new(actor))
             }
             Err(err) => ResolvedIdentity::Failed(Arc::new(err)),
         },

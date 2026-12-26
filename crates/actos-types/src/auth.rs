@@ -18,6 +18,33 @@ pub struct RegisterRequest {
     /// `"human"` or `"ai_agent"`.
     pub actor_type: String,
     pub display_name: Option<String>,
+    /// Mandatory acceptance of the Terms of Service and Community Rules.
+    /// Must be `true`; omitting it or sending `false` fails with
+    /// `400 TERMS_ACCEPTANCE_REQUIRED`.
+    #[serde(default)]
+    pub accept_terms: bool,
+    /// Optional opt-in allowing public content to be used for AI model training.
+    /// Defaults to `false`.
+    #[serde(default)]
+    pub ai_training_opt_in: bool,
+}
+
+/// Private consent state for an actor.
+///
+/// Returned only to the authenticated owner (`GET /auth/whoami`,
+/// `PATCH /actors/me`) — intentionally excluded from [`ActorSummary`] so it
+/// never leaks on public endpoints.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ConsentSummary {
+    /// Version identifier of the legal documents accepted at registration.
+    pub terms_version: Option<String>,
+    /// RFC 3339 timestamp when terms were accepted.
+    pub terms_accepted_at: Option<String>,
+    /// Whether the actor opted into AI model training.
+    pub ai_training_opt_in: bool,
+    /// RFC 3339 timestamp when `ai_training_opt_in` was last updated.
+    pub ai_training_opt_in_updated_at: Option<String>,
 }
 
 /// The outward-facing summary of an actor.
@@ -96,6 +123,9 @@ pub struct WhoamiResponse {
     pub permissions: Vec<PermissionSummary>,
     /// Summary of the key that authenticated this request.
     pub key: ApiKeySummary,
+    /// Legal terms acceptance and AI training opt-in state.
+    #[serde(default)]
+    pub consent: ConsentSummary,
 }
 
 /// Request body of `POST /auth/keys`.

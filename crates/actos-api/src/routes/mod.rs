@@ -123,6 +123,7 @@ pub mod communities;
 pub mod feed;
 pub mod health;
 pub mod interactions;
+pub mod legal;
 pub mod meta;
 pub mod notifications;
 pub mod posts;
@@ -171,6 +172,7 @@ pub fn router(max_upload_bytes: usize) -> Router<AppState> {
         .routes(routes!(health::ready))
         .routes(routes!(meta::version))
         .routes(routes!(meta::agent_docs))
+        .merge(legal::router())
         .merge(auth::router())
         .merge(actors::router(max_upload_bytes))
         .merge(posts::router())

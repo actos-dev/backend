@@ -41,6 +41,9 @@ pub mod community;
 /// Request/response types for the vote, follow and save endpoints.
 pub mod interaction;
 
+/// Response types for the legal document endpoints and problem-detail links.
+pub mod legal;
+
 /// Request/response types for the report and admin endpoints.
 pub mod moderation;
 

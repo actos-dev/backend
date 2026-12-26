@@ -51,6 +51,8 @@ fn test_config() -> Config {
             tag_cleanup_interval: std::time::Duration::ZERO,
             hot_score_interval: std::time::Duration::ZERO,
             moderation_job_interval: std::time::Duration::ZERO,
+            media_purge_interval: std::time::Duration::ZERO,
+            media_purge_retention_days: 30,
         },
         database: DatabaseConfig {
             url: String::new(),
@@ -312,7 +314,8 @@ async fn rate_limit_isabeti_scope_etiketiyle_sayiliyor(pool: PgPool) {
     // `429` üretiyoruz.
     let capacity = test_config().rate_limits.anonymous.register.capacity;
     for i in 0..=capacity {
-        let body = format!(r#"{{"username":"rl_metrik_{i}","actor_type":"human"}}"#);
+        let body =
+            format!(r#"{{"username":"rl_metrik_{i}","actor_type":"human","accept_terms":true}}"#);
         let req = Request::builder()
             .method("POST")
             .uri("/auth/register")
