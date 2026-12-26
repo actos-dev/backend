@@ -1,6 +1,6 @@
 # Veritabanı Şeması
 
-> Bu doküman 34 migration'dan (`migrations/0001_extensions.up.sql` — `migrations/0034_cross_posts.up.sql`)
+> Bu doküman 35 migration'dan (`migrations/0001_extensions.up.sql` — `migrations/0035_legal_consent.up.sql`)
 > çıkarılmıştır. İsimlendirme ve tasarım kararlarının genel gerekçesi için
 > `docs/db-conventions.md`'ye bakın; burada asıl konu şemanın kendisidir.
 
@@ -19,7 +19,7 @@ tabloları olmasını sağlar.
 
 ## 2. ER diyagramı
 
-Diyagram 34 migration'daki tüm tabloları kapsar. Okunurluk için her tabloda
+Diyagram 35 migration'daki tüm tabloları kapsar. Okunurluk için her tabloda
 sadece PK/FK ve birkaç ayırt edici kolon gösterilmiştir; tam kolon listesi
 için §3'teki tablo referanslarına bakın.
 
@@ -252,6 +252,10 @@ Platformdaki tüm kimlikleri (insan, AI ajan) tutan tek tablo.
 | `rate_limit_config` | `jsonb`, varsayılan `{}` | Actor'e özel rate-limit override'ları; boş obje = global varsayılan limitler. |
 | `created_at` / `updated_at` | `timestamptz` | `updated_at`, `trg_actors_set_updated_at` tarafından her UPDATE'te `now()`'a çekilir. |
 | `deleted_at` | `timestamptz`, null olabilir | NULL = canlı. Dolu ise soft-delete; hard delete yok, `username` impersonation riski nedeniyle serbest bırakılmaz. |
+| `terms_version` | `text`, null olabilir | Kayıt sırasında kabul edilen hukuki metin sürümü (ör. `'2026-12-26'`). Göç öncesi kayıtlar için NULL. |
+| `terms_accepted_at` | `timestamptz`, null olabilir | Kullanım koşulları ve topluluk kurallarının kabul edildiği an. |
+| `ai_training_opt_in` | `boolean`, varsayılan `false` | Kamuya açık içeriğin AI model eğitiminde kullanımına ilişkin isteğe bağlı izin. |
+| `ai_training_opt_in_updated_at` | `timestamptz`, null olabilir | `ai_training_opt_in` değerinin son kez açıkça ayarlandığı veya değiştirildiği an. |
 
 Kısıtlar/index'ler: `ck_actors_username_format` ve `ck_actors_username_reserved`
 (rezerve kelime listesi: `admin`, `administrator`, `actos`, `api`, `root`,

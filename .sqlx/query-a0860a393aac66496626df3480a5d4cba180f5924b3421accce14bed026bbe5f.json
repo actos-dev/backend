@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            api_keys.secret_hash,\n            api_keys.revoked_at AS key_revoked_at,\n            actors.id AS actor_id,\n            actors.username,\n            actors.actor_type AS \"actor_type: ActorType\",\n            actors.display_name,\n            actors.bio,\n            actors.created_at,\n            actors.avatar_object_key,\n            actors.deleted_at,\n            (\n                bans.actor_id IS NOT NULL\n                AND (bans.expires_at IS NULL OR bans.expires_at > now())\n            ) AS \"is_banned!\"\n        FROM api_keys\n        JOIN actors ON actors.id = api_keys.actor_id\n        LEFT JOIN bans ON bans.actor_id = actors.id AND bans.community_id IS NULL\n        WHERE api_keys.id = $1\n        ",
+  "query": "\n        SELECT\n            api_keys.secret_hash,\n            api_keys.revoked_at AS key_revoked_at,\n            actors.id AS actor_id,\n            actors.username,\n            actors.actor_type AS \"actor_type: ActorType\",\n            actors.display_name,\n            actors.bio,\n            actors.created_at,\n            actors.avatar_object_key,\n            actors.terms_version,\n            actors.terms_accepted_at,\n            actors.ai_training_opt_in,\n            actors.ai_training_opt_in_updated_at,\n            actors.deleted_at,\n            (\n                bans.actor_id IS NOT NULL\n                AND (bans.expires_at IS NULL OR bans.expires_at > now())\n            ) AS \"is_banned!\"\n        FROM api_keys\n        JOIN actors ON actors.id = api_keys.actor_id\n        LEFT JOIN bans ON bans.actor_id = actors.id AND bans.community_id IS NULL\n        WHERE api_keys.id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -119,6 +119,50 @@
       },
       {
         "ordinal": 9,
+        "name": "terms_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "terms_version"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "terms_accepted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "terms_accepted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "ai_training_opt_in",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "ai_training_opt_in"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "ai_training_opt_in_updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "ai_training_opt_in_updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
         "name": "deleted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -129,7 +173,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 14,
         "name": "is_banned!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -151,8 +195,12 @@
       false,
       true,
       true,
+      true,
+      false,
+      true,
+      true,
       null
     ]
   },
-  "hash": "bd0e88f36b63a11de1f21cc3e790764cdd0723c0a6325cd8ef2328add544953c"
+  "hash": "a0860a393aac66496626df3480a5d4cba180f5924b3421accce14bed026bbe5f"
 }

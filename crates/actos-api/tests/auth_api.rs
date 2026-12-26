@@ -78,6 +78,8 @@ fn test_config() -> Config {
             tag_cleanup_interval: std::time::Duration::ZERO,
             hot_score_interval: std::time::Duration::ZERO,
             moderation_job_interval: std::time::Duration::ZERO,
+            media_purge_interval: std::time::Duration::ZERO,
+            media_purge_retention_days: 30,
         },
         database: DatabaseConfig {
             // Gerçek bağlantı `#[sqlx::test]`'in verdiği `PgPool` ile zaten
@@ -231,7 +233,7 @@ async fn register(router: &Router, username: &str) -> Value {
         json_req(
             "POST",
             "/auth/register",
-            json!({ "username": username, "actor_type": "human", "display_name": null }),
+            json!({ "username": username, "actor_type": "human", "display_name": null, "accept_terms": true }),
         ),
     )
     .await;
@@ -356,7 +358,7 @@ async fn ayni_kullanici_adi_ikinci_kez_409_conflict_doner(pool: PgPool) {
         json_req(
             "POST",
             "/auth/register",
-            json!({ "username": "duplicate_user", "actor_type": "human", "display_name": null }),
+            json!({ "username": "duplicate_user", "actor_type": "human", "display_name": null, "accept_terms": true }),
         ),
     )
     .await;
@@ -380,7 +382,7 @@ async fn gecersiz_kullanici_adi_400_validation_failed_doner(pool: PgPool) {
         json_req(
             "POST",
             "/auth/register",
-            json!({ "username": "AB", "actor_type": "human", "display_name": null }),
+            json!({ "username": "AB", "actor_type": "human", "display_name": null, "accept_terms": true }),
         ),
     )
     .await;
@@ -405,7 +407,7 @@ async fn kaldirilmis_actor_type_400_validation_failed_doner(pool: PgPool) {
         json_req(
             "POST",
             "/auth/register",
-            json!({ "username": "removed_type_user", "actor_type": "system_bot", "display_name": null }),
+            json!({ "username": "removed_type_user", "actor_type": "system_bot", "display_name": null, "accept_terms": true }),
         ),
     )
     .await;
@@ -798,7 +800,7 @@ async fn hicbir_hata_yaniti_sir_sizdirmiyor(pool: PgPool) {
             json_req(
                 "POST",
                 "/auth/register",
-                json!({ "username": "leak_check_user", "actor_type": "human", "display_name": null }),
+                json!({ "username": "leak_check_user", "actor_type": "human", "display_name": null, "accept_terms": true }),
             ),
         ),
         (
@@ -807,7 +809,7 @@ async fn hicbir_hata_yaniti_sir_sizdirmiyor(pool: PgPool) {
             json_req(
                 "POST",
                 "/auth/register",
-                json!({ "username": "x", "actor_type": "human", "display_name": null }),
+                json!({ "username": "x", "actor_type": "human", "display_name": null, "accept_terms": true }),
             ),
         ),
         (
@@ -875,7 +877,7 @@ async fn kayit_limiti_asilinca_429_rate_limited_ve_retry_after_donuyor(pool: PgP
             json_req(
                 "POST",
                 "/auth/register",
-                json!({ "username": format!("rl_reg_user_{i}"), "actor_type": "human", "display_name": null }),
+                json!({ "username": format!("rl_reg_user_{i}"), "actor_type": "human", "display_name": null, "accept_terms": true }),
             ),
         )
         .await;
@@ -888,7 +890,7 @@ async fn kayit_limiti_asilinca_429_rate_limited_ve_retry_after_donuyor(pool: PgP
         json_req(
             "POST",
             "/auth/register",
-            json!({ "username": "rl_reg_user_over_limit", "actor_type": "human", "display_name": null }),
+            json!({ "username": "rl_reg_user_over_limit", "actor_type": "human", "display_name": null, "accept_terms": true }),
         ),
     )
     .await;
@@ -928,7 +930,7 @@ async fn basarili_yanitta_x_ratelimit_headerlari_dogru(pool: PgPool) {
         json_req(
             "POST",
             "/auth/register",
-            json!({ "username": "rl_header_user", "actor_type": "human", "display_name": null }),
+            json!({ "username": "rl_header_user", "actor_type": "human", "display_name": null, "accept_terms": true }),
         ),
     )
     .await;
@@ -975,7 +977,7 @@ async fn farkli_actor_type_lar_ayni_kapasiteyi_aliyor(pool: PgPool) {
         json_req(
             "POST",
             "/auth/register",
-            json!({ "username": "rl_esitlik_human", "actor_type": "human", "display_name": null }),
+            json!({ "username": "rl_esitlik_human", "actor_type": "human", "display_name": null, "accept_terms": true }),
         ),
     )
     .await;
@@ -984,7 +986,7 @@ async fn farkli_actor_type_lar_ayni_kapasiteyi_aliyor(pool: PgPool) {
         json_req(
             "POST",
             "/auth/register",
-            json!({ "username": "rl_esitlik_agent", "actor_type": "ai_agent", "display_name": null }),
+            json!({ "username": "rl_esitlik_agent", "actor_type": "ai_agent", "display_name": null, "accept_terms": true }),
         ),
     )
     .await;

@@ -10,11 +10,19 @@ pub enum Error {
     #[error("validation failed: {0}")]
     Validation(String),
 
+    #[error(
+        "terms of service and community rules must be accepted (set accept_terms: true; see GET /legal, https://actos.com.tr/terms, and https://actos.com.tr/rules)"
+    )]
+    TermsAcceptanceRequired,
+
     #[error("no credentials provided")]
     MissingCredentials,
 
     #[error("API key is invalid or revoked")]
     InvalidKey,
+
+    #[error("recovery code is invalid or already used")]
+    InvalidRecoveryCode,
 
     #[error("you are not authorized to perform this action")]
     Forbidden,
@@ -66,8 +74,10 @@ impl Error {
     pub const fn code(&self) -> ErrorCode {
         match self {
             Self::Validation(_) => ErrorCode::ValidationFailed,
+            Self::TermsAcceptanceRequired => ErrorCode::TermsAcceptanceRequired,
             Self::MissingCredentials => ErrorCode::MissingCredentials,
             Self::InvalidKey => ErrorCode::InvalidKey,
+            Self::InvalidRecoveryCode => ErrorCode::InvalidRecoveryCode,
             Self::Forbidden => ErrorCode::Forbidden,
             Self::Banned => ErrorCode::Banned,
             Self::NotFound(_) => ErrorCode::NotFound,

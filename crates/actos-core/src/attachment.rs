@@ -81,8 +81,14 @@ impl Attachment {
     /// Küçük önizlemenin nesne anahtarı.
     #[must_use]
     pub fn thumbnail_key(&self) -> String {
-        format!("{}{THUMBNAIL_SUFFIX}", self.object_key)
+        thumbnail_key_for(&self.object_key)
     }
+}
+
+/// Derives the thumbnail object key for a given attachment `object_key`.
+#[must_use]
+pub fn thumbnail_key_for(object_key: &str) -> String {
+    format!("{object_key}{THUMBNAIL_SUFFIX}")
 }
 
 /// Creates every attachment of a freshly-created post or comment, **inside
@@ -181,7 +187,7 @@ pub async fn create_for_content(
     let mut ekler = Vec::with_capacity(processed.len());
     for islenmis in processed {
         let object_key = object_key_uret(id_codec, actor_id)?;
-        let thumbnail_key = format!("{object_key}{THUMBNAIL_SUFFIX}");
+        let thumbnail_key = thumbnail_key_for(&object_key);
 
         // Checksum **normalize edilmiş** çıktının, yüklenen ham dosyanın
         // değil: saklanan şey bu, bütünlük doğrulaması da bunun üzerinden

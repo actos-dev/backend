@@ -40,7 +40,7 @@ fn test_id_codec() -> IdCodec {
 /// Bir actor oluşturur, döner: `ActorRecord`.
 #[allow(clippy::expect_used)]
 async fn seed_actor(pool: &PgPool, username: &str) -> auth::ActorRecord {
-    let reg = auth::register(pool, username, ActorType::Human, None)
+    let reg = auth::register(pool, username, ActorType::Human, None, true, false)
         .await
         .expect("actor oluşturulabilmeli");
     reg.actor

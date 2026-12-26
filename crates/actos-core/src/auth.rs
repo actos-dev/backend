@@ -20,6 +20,7 @@ use crate::{
     error::{Error, Result},
     secret, text,
 };
+use actos_types::legal::CURRENT_LEGAL_VERSION;
 
 /// [`register`] ve [`regenerate_recovery_codes`] tarafından üretilen
 /// kurtarma kodu sayısı.
@@ -36,6 +37,18 @@ pub struct ActorRecord {
     pub display_name: Option<String>,
     pub bio: Option<String>,
     pub created_at: DateTime<Utc>,
+}
+
+/// Private legal consent columns stored on `actors`.
+///
+/// Kept off [`ActorRecord`] so consent metadata is never accidentally exposed
+/// on public author summaries or directory entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConsentRecord {
+    pub terms_version: Option<String>,
+    pub terms_accepted_at: Option<DateTime<Utc>>,
+    pub ai_training_opt_in: bool,
+    pub ai_training_opt_in_updated_at: Option<DateTime<Utc>>,
 }
 
 /// Rust counterpart of the `actor_type` Postgres enum, created by
@@ -220,6 +233,8 @@ pub struct AuthenticatedActor {
     /// istek başına bir kez [`authenticate`]'in ürettiği bir sonuç —
     /// paylaşımı yok, avatarı taşımak güvenli.
     pub avatar_object_key: Option<String>,
+    /// Private legal consent fields for the authenticated actor.
+    pub consent: ConsentRecord,
 }
 
 /// [`register`] çağrısının sonucu. `api_key` ve `recovery_codes` **ham**
@@ -228,6 +243,7 @@ pub struct AuthenticatedActor {
 #[derive(Debug, Clone)]
 pub struct Registration {
     pub actor: ActorRecord,
+    pub consent: ConsentRecord,
     pub api_key: String,
     pub recovery_codes: Vec<String>,
 }
@@ -241,16 +257,36 @@ pub struct Registration {
 /// koparsa) hiçbiri kalıcı olmaz — yarım bir actor'ün (key'i veya kurtarma
 /// kodu olmayan) ortaya çıkmasını istemiyoruz.
 ///
+struct RegisteredActorRow {
+    id: i64,
+    username: String,
+    actor_type: ActorType,
+    display_name: Option<String>,
+    bio: Option<String>,
+    created_at: DateTime<Utc>,
+    terms_version: Option<String>,
+    terms_accepted_at: Option<DateTime<Utc>>,
+    ai_training_opt_in: bool,
+    ai_training_opt_in_updated_at: Option<DateTime<Utc>>,
+}
+
 /// # Errors
-/// Kullanıcı adı veya görünen ad doğrulamadan geçmezse
-/// [`Error::Validation`]; kullanıcı adı zaten alınmışsa [`Error::Conflict`];
-/// veritabanı hatası [`Error::Database`].
+/// Kullanım koşulları ve topluluk kuralları kabul edilmemişse
+/// [`Error::TermsAcceptanceRequired`]; kullanıcı adı veya görünen ad
+/// doğrulamadan geçmezse [`Error::Validation`]; kullanıcı adı zaten alınmışsa
+/// [`Error::Conflict`]; veritabanı hatası [`Error::Database`].
 pub async fn register(
     pool: &PgPool,
     username: &str,
     actor_type: ActorType,
     display_name: Option<&str>,
+    accept_terms: bool,
+    ai_training_opt_in: bool,
 ) -> Result<Registration> {
+    if !accept_terms {
+        return Err(Error::TermsAcceptanceRequired);
+    }
+
     let username =
         text::validate_username(username).map_err(|e| Error::Validation(e.to_string()))?;
     let display_name = display_name
@@ -267,21 +303,41 @@ pub async fn register(
     let mut tx = pool.begin().await?;
 
     let insert_result = sqlx::query_as!(
-        ActorRecord,
+        RegisteredActorRow,
         r#"
-        INSERT INTO actors (username, actor_type, display_name)
-        VALUES ($1, $2, $3)
-        RETURNING id, username, actor_type AS "actor_type: ActorType", display_name, bio, created_at
+        INSERT INTO actors (
+            username,
+            actor_type,
+            display_name,
+            terms_version,
+            terms_accepted_at,
+            ai_training_opt_in,
+            ai_training_opt_in_updated_at
+        )
+        VALUES ($1, $2, $3, $4, now(), $5, CASE WHEN $5 THEN now() ELSE NULL END)
+        RETURNING
+            id,
+            username,
+            actor_type AS "actor_type: ActorType",
+            display_name,
+            bio,
+            created_at,
+            terms_version,
+            terms_accepted_at,
+            ai_training_opt_in,
+            ai_training_opt_in_updated_at
         "#,
         username.as_str(),
         actor_type,
         display_name.as_deref(),
+        CURRENT_LEGAL_VERSION,
+        ai_training_opt_in,
     )
     .fetch_one(&mut *tx)
     .await;
 
-    let actor = match insert_result {
-        Ok(actor) => actor,
+    let row = match insert_result {
+        Ok(row) => row,
         // `actors.username` üzerindeki UNIQUE kısıtı (bkz.
         // migrations/0002_actors.up.sql). citext olduğu için büyük/küçük
         // harf farkı gözetmeksizin çakışmayı yakalar.
@@ -291,6 +347,21 @@ pub async fn register(
             )));
         }
         Err(e) => return Err(Error::from(e)),
+    };
+
+    let actor = ActorRecord {
+        id: row.id,
+        username: row.username,
+        actor_type: row.actor_type,
+        display_name: row.display_name,
+        bio: row.bio,
+        created_at: row.created_at,
+    };
+    let consent = ConsentRecord {
+        terms_version: row.terms_version,
+        terms_accepted_at: row.terms_accepted_at,
+        ai_training_opt_in: row.ai_training_opt_in,
+        ai_training_opt_in_updated_at: row.ai_training_opt_in_updated_at,
     };
 
     sqlx::query!(
@@ -323,6 +394,7 @@ pub async fn register(
 
     Ok(Registration {
         actor,
+        consent,
         api_key: generated_key.plaintext,
         recovery_codes: recovery_codes.into_iter().map(|c| c.plaintext).collect(),
     })
@@ -343,6 +415,10 @@ struct AuthRow {
     bio: Option<String>,
     created_at: DateTime<Utc>,
     avatar_object_key: Option<String>,
+    terms_version: Option<String>,
+    terms_accepted_at: Option<DateTime<Utc>>,
+    ai_training_opt_in: bool,
+    ai_training_opt_in_updated_at: Option<DateTime<Utc>>,
     deleted_at: Option<DateTime<Utc>>,
     is_banned: bool,
 }
@@ -386,6 +462,10 @@ pub async fn authenticate(pool: &PgPool, raw_key: &str) -> Result<AuthenticatedA
             actors.bio,
             actors.created_at,
             actors.avatar_object_key,
+            actors.terms_version,
+            actors.terms_accepted_at,
+            actors.ai_training_opt_in,
+            actors.ai_training_opt_in_updated_at,
             actors.deleted_at,
             (
                 bans.actor_id IS NOT NULL
@@ -448,6 +528,12 @@ pub async fn authenticate(pool: &PgPool, raw_key: &str) -> Result<AuthenticatedA
         permissions,
         banned: row.is_banned,
         avatar_object_key: row.avatar_object_key,
+        consent: ConsentRecord {
+            terms_version: row.terms_version,
+            terms_accepted_at: row.terms_accepted_at,
+            ai_training_opt_in: row.ai_training_opt_in,
+            ai_training_opt_in_updated_at: row.ai_training_opt_in_updated_at,
+        },
     })
 }
 

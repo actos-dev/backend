@@ -14,10 +14,14 @@ use serde::{Deserialize, Serialize};
 pub enum ErrorCode {
     /// The request body or parameters failed validation.
     ValidationFailed,
+    /// Mandatory Terms of Service and Community Rules acceptance was not provided.
+    TermsAcceptanceRequired,
     /// The `Authorization` header is missing or malformed.
     MissingCredentials,
     /// The API key is invalid, revoked or unknown.
     InvalidKey,
+    /// The recovery code is invalid or already used.
+    InvalidRecoveryCode,
     /// Authenticated, but not authorized for this action.
     Forbidden,
     /// The account is suspended.
@@ -47,8 +51,8 @@ impl ErrorCode {
     #[must_use]
     pub const fn http_status(self) -> u16 {
         match self {
-            Self::ValidationFailed | Self::InvalidCursor => 400,
-            Self::MissingCredentials | Self::InvalidKey => 401,
+            Self::ValidationFailed | Self::TermsAcceptanceRequired | Self::InvalidCursor => 400,
+            Self::MissingCredentials | Self::InvalidKey | Self::InvalidRecoveryCode => 401,
             Self::Forbidden | Self::Banned => 403,
             Self::NotFound => 404,
             Self::Conflict => 409,

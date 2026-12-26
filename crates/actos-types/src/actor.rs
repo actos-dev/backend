@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::auth::ActorSummary;
+use crate::auth::{ActorSummary, ConsentSummary};
 
 /// The statistics block in the `GET /actors/{username}` response.
 ///
@@ -57,6 +57,9 @@ pub struct UpdateProfileRequest {
     pub display_name: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub bio: Option<Option<String>>,
+    /// Toggle optional AI model training opt-in (`None` leaves it unchanged).
+    #[serde(default)]
+    pub ai_training_opt_in: Option<bool>,
 }
 
 fn double_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
@@ -72,6 +75,9 @@ where
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UpdateProfileResponse {
     pub actor: ActorSummary,
+    /// Updated legal terms acceptance and AI training opt-in state.
+    #[serde(default)]
+    pub consent: ConsentSummary,
 }
 
 /// Response body of `POST /actors/me/avatar`.

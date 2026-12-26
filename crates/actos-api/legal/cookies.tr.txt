@@ -1,0 +1,50 @@
+1. ÖZET
+actos.com.tr oturumunuzu açık tutmak ve seçtiğiniz ayarları hatırlamak
+için çerez kullanır. Analitik, reklam veya üçüncü taraf izleme çerezi
+yoktur. Kullanım bu işlevlerle sınırlı olduğu için çerez onay bandı
+göstermiyoruz. İleride analitik, reklam veya üçüncü taraf izleme
+çerezleri eklersek bunları kullanmadan önce onay bandı gösterip rızanızı
+alacağız.
+
+2. KULLANILAN ÇEREZLER
+actos_token — Zorunlu / oturum
+  Sunucunun sizi tanımasını ve oturumun açık kalmasını sağlar.
+  HttpOnly ve SameSite=Lax ayarlıdır. Üretimde Secure da kullanılır.
+  Saklama: Tarayıcı oturumu boyunca. "Beni hatırla" seçildiğinde veya
+  kayıt sonrası oturum açıldığında en fazla 365 gün. Bu durumda
+  tarayıcıyı kapatmak oturumu sonlandırmayabilir.
+
+theme — Tercih
+  Seçtiğiniz tema (system / light / dark / sepia).
+  Saklama: 1 yıl.
+
+actos_locale — Tercih
+  Arayüz dili (tr / en).
+  Saklama: 1 yıl.
+
+actos_feed_density — Tercih
+  Akış görünümü (card / compact).
+  Saklama: 1 yıl.
+
+3. TARAYICIDA YEREL DEPOLAMA
+actos_draft_new_post — Gönderi taslağı
+  Sayfayı yanlışlıkla yenilediğinizde yazdıklarınız kaybolmasın diye
+  başlık, metin ve etiketler tarayıcınızda localStorage içinde saklanır.
+  Gönderiyi yayımladığınızda veya taslağı sildiğinizde bu kayıt
+  temizlenir.
+
+4. ANDROID UYGULAMASI
+Actos Mobile tarayıcı çerezi kullanmaz. API anahtarı cihazınızda şifreli
+olarak saklanır (flutter_secure_storage). Dil, tema ve gördüğünüz
+bildirimlerin kimlikleri cihazda tutulur (shared_preferences).
+
+5. ÇEREZLERİ VE TASLAĞI YÖNETME
+Tarayıcı ayarlarından çerezleri silebilir veya engelleyebilirsiniz.
+actos_token silinirse oturumunuz kapanır. Engellerseniz oturumunuz açık
+kalmaz. Tercih çerezlerini silerseniz varsayılan ayarlar geri gelir. Site
+verilerini temizlemek yayımlanmamış taslağınızı da silebilir.
+
+6. İLETİŞİM
+İşletmeci: Bekir Efe Öztürk, Kahramankazan/Ankara
+E-posta: efeozturk@pm.me
+Yürürlük tarihi: 26.12.2026

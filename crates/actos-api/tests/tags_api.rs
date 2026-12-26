@@ -48,6 +48,8 @@ fn test_config() -> Config {
             tag_cleanup_interval: std::time::Duration::ZERO,
             hot_score_interval: std::time::Duration::ZERO,
             moderation_job_interval: std::time::Duration::ZERO,
+            media_purge_interval: std::time::Duration::ZERO,
+            media_purge_retention_days: 30,
         },
         database: DatabaseConfig {
             url: String::new(),
@@ -165,7 +167,7 @@ fn auth_req(method: &str, uri: &str, token: &str) -> Request<Body> {
 /// bir actor oluşturur, döner: `(actor_id, api_key)`.
 #[allow(clippy::expect_used)]
 async fn seed_actor(pool: &PgPool, username: &str) -> (i64, String) {
-    let reg = core_auth::register(pool, username, ActorType::Human, None)
+    let reg = core_auth::register(pool, username, ActorType::Human, None, true, false)
         .await
         .expect("fixture actor oluşturulabilmeli");
     (reg.actor.id, reg.api_key)

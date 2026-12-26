@@ -54,6 +54,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let tag_cleanup_interval = config.server.tag_cleanup_interval;
     let hot_score_interval = config.server.hot_score_interval;
     let moderation_job_interval = config.server.moderation_job_interval;
+    let media_purge_interval = config.server.media_purge_interval;
+    let media_purge_retention_days = config.server.media_purge_retention_days;
     let state = state::AppState::new(
         config,
         db,
@@ -86,6 +88,23 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         state.db().clone(),
         moderation_job_interval,
         |pool| async move { actos_core::moderation::run_pending_jobs(&pool).await },
+    );
+    let purge_storage = state.storage().clone();
+    jobs::spawn_periodic(
+        "silinmiş medya temizliği",
+        state.db().clone(),
+        media_purge_interval,
+        move |pool| {
+            let storage = purge_storage.clone();
+            async move {
+                actos_core::media_cleanup::purge_deleted_media(
+                    &pool,
+                    &storage,
+                    media_purge_retention_days,
+                )
+                .await
+            }
+        },
     );
 
     // NormalizePath yönlendirmeden önce çalışmalı, o yüzden router'ın

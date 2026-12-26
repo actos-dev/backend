@@ -34,7 +34,7 @@ use crate::{
     auth::{CurrentActor, OptionalActor},
     error::ApiError,
     openapi::{Gone, NotFound, RateLimited, Unauthorized, UnsupportedMedia, ValidationFailed},
-    routes::auth::{actor_summary, parse_actor_type},
+    routes::auth::{actor_summary, consent_summary, parse_actor_type},
     state::AppState,
 };
 
@@ -220,10 +220,15 @@ async fn update_profile(
     headers: HeaderMap,
     Json(req): Json<UpdateProfileRequest>,
 ) -> Result<Json<UpdateProfileResponse>, ApiError> {
-    let (updated, avatar_object_key) =
-        core_actor::update_profile(state.db(), current.actor.id, req.display_name, req.bio)
-            .await
-            .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+    let (updated, avatar_object_key, consent) = core_actor::update_profile(
+        state.db(),
+        current.actor.id,
+        req.display_name,
+        req.bio,
+        req.ai_training_opt_in,
+    )
+    .await
+    .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     let avatar_url = avatar_object_key
         .as_deref()
@@ -231,7 +236,10 @@ async fn update_profile(
     let actor = actor_summary(&updated, avatar_url, state.id_codec())
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
-    Ok(Json(UpdateProfileResponse { actor }))
+    Ok(Json(UpdateProfileResponse {
+        actor,
+        consent: consent_summary(&consent),
+    }))
 }
 
 /// `POST /actors/me/avatar` → `201`, `400` (alan yok / dosya bozuk / çok
@@ -377,7 +385,7 @@ async fn delete_avatar(
     request_body = DeleteAccountRequest,
     responses(
         (status = 204, description = "Account deleted"),
-        Unauthorized,
+        (status = 401, description = "Missing or invalid API key (MISSING_CREDENTIALS / INVALID_KEY), or invalid/already-used recovery code (INVALID_RECOVERY_CODE)", body = crate::error::ProblemDetails, content_type = "application/problem+json"),
         ValidationFailed,
         RateLimited,
     )

@@ -77,6 +77,8 @@ fn test_config_with_quota(quota_bytes: i64) -> Config {
             tag_cleanup_interval: std::time::Duration::ZERO,
             hot_score_interval: std::time::Duration::ZERO,
             moderation_job_interval: std::time::Duration::ZERO,
+            media_purge_interval: std::time::Duration::ZERO,
+            media_purge_retention_days: 30,
         },
         database: DatabaseConfig {
             url: String::new(),
@@ -236,7 +238,7 @@ async fn register(router: &Router, username: &str) -> String {
         plain_json_req(
             "POST",
             "/auth/register",
-            json!({ "username": username, "actor_type": "human", "display_name": null }),
+            json!({ "username": username, "actor_type": "human", "display_name": null, "accept_terms": true }),
         ),
     )
     .await;

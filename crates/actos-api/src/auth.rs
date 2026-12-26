@@ -52,7 +52,7 @@ impl FromRequestParts<AppState> for CurrentActor {
                         ApiError::new(actos_core::Error::Banned).with_request_id(&parts.headers)
                     );
                 }
-                Ok(Self(actor.clone()))
+                Ok(Self((**actor).clone()))
             }
             Some(ResolvedIdentity::Failed(err)) => {
                 Err(ApiError::from_arc(err.clone()).with_request_id(&parts.headers))
@@ -90,7 +90,7 @@ impl FromRequestParts<AppState> for OptionalActor {
         _state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         match parts.extensions.get::<ResolvedIdentity>() {
-            Some(ResolvedIdentity::Authenticated(actor)) => Ok(Self(Some(actor.clone()))),
+            Some(ResolvedIdentity::Authenticated(actor)) => Ok(Self(Some((**actor).clone()))),
             Some(ResolvedIdentity::Failed(err)) => {
                 Err(ApiError::from_arc(err.clone()).with_request_id(&parts.headers))
             }
