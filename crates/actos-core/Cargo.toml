@@ -40,9 +40,12 @@ ammonia = { workspace = true }
 # Görsel işleme (Faz 13)
 image = { workspace = true }
 infer = { workspace = true }
+webp = { workspace = true }
+
+# Görsel işleme async iş parçacıklarının dışında, sınırlı sayıda koşuyor.
+tokio = { workspace = true }
 
 [dev-dependencies]
-tokio = { workspace = true }
 # Testler `Config::from_env()` çağırıyor; `.env`'i process ortamına kendileri
 # yüklemek zorunda. Daha önce bu yalnızca `#[sqlx::test]`'in yan etkisiyle
 # oluyordu — saf `#[test]`'lerle yarışıyordu (bkz. tests/storage_quota.rs).

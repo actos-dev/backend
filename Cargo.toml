@@ -76,6 +76,11 @@ image = { version = "0.25.10", default-features = false, features = [
     "webp",
     "rayon",
 ] }
+# Kayıplı WebP kodlaması (fotoğraflar): `image-webp` yalnızca kayıpsız
+# kodluyor. libwebp kaynağı `libwebp-sys` içinde derleniyor, sistem
+# kütüphanesi gerekmiyor. `img` feature'ı kapalı: yalnızca ham RGB(A)
+# veriyoruz.
+webp = { version = "0.3.1", default-features = false }
 # Magic byte tespiti. Uzantıya ve `Content-Type` header'ına asla güvenmiyoruz.
 infer = "0.22.0"
 

@@ -313,6 +313,9 @@ pub async fn create_comment(
         return Err(Error::Validation("comment body cannot be empty".to_owned()));
     }
 
+    // Outside the transaction, errors deferred: see `process_files`.
+    let processed = crate::attachment::process_files(files, max_file_bytes).await;
+
     let mut tx = pool.begin().await?;
 
     let parent = resolve_parent(&mut tx, post_id, parent_id, viewer_communities).await?;
@@ -354,8 +357,7 @@ pub async fn create_comment(
         id_codec,
         author.id,
         inserted.id,
-        files,
-        max_file_bytes,
+        processed?,
         quota_bytes,
     )
     .await?;

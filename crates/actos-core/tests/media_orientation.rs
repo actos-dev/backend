@@ -117,14 +117,18 @@ fn riff_parca(ad: &[u8; 4], veri: &[u8], iddia: u32) -> Vec<u8> {
 
 /// Genişletilmiş (`VP8X`) WebP; `iddia`, `EXIF` parçasının başlıkta yazan boyu.
 fn webp_exif_iddiali(img: &RgbImage, exif: &[u8], iddia: u32) -> Vec<u8> {
-    let webp = kodla(img, ImageFormat::WebP);
+    webp_sar(&kodla(img, ImageFormat::WebP), img, exif, iddia)
+}
+
+/// Basit bir WebP'yi `VP8X` + `EXIF` kabına alır.
+fn webp_sar(webp: &[u8], img: &RgbImage, exif: &[u8], iddia: u32) -> Vec<u8> {
     let mut vp8x = vec![0x08, 0, 0, 0];
     vp8x.extend(&(img.width() - 1).to_le_bytes()[..3]);
     vp8x.extend(&(img.height() - 1).to_le_bytes()[..3]);
 
     let mut govde = b"WEBP".to_vec();
     govde.extend(riff_parca(b"VP8X", &vp8x, 10));
-    // Basit WebP: 12 baytlık RIFF başlığından sonrası tek `VP8L` parçası.
+    // Basit WebP: 12 baytlık RIFF başlığından sonrası tek görüntü parçası.
     govde.extend(&webp[12..]);
     govde.extend(riff_parca(b"EXIF", exif, iddia));
 
@@ -138,9 +142,27 @@ fn webp_exif(img: &RgbImage, exif: &[u8]) -> Vec<u8> {
     webp_exif_iddiali(img, exif, u32::try_from(exif.len()).expect("sığmalı"))
 }
 
+fn kayipli_webp_exif(img: &RgbImage, exif: &[u8]) -> Vec<u8> {
+    let webp = webp::Encoder::from_rgb(img, img.width(), img.height())
+        .encode_simple(false, 95.0)
+        .expect("kodlanmalı")
+        .to_vec();
+    webp_sar(
+        &webp,
+        img,
+        exif,
+        u32::try_from(exif.len()).expect("sığmalı"),
+    )
+}
+
 type Kurucu = fn(&RgbImage, &[u8]) -> Vec<u8>;
 
-const BICIMLER: [(&str, Kurucu); 3] = [("jpeg", jpeg_exif), ("png", png_exif), ("webp", webp_exif)];
+const BICIMLER: [(&str, Kurucu); 4] = [
+    ("jpeg", jpeg_exif),
+    ("png", png_exif),
+    ("webp", webp_exif),
+    ("kayıplı webp", kayipli_webp_exif),
+];
 
 fn coz(webp: &[u8]) -> RgbImage {
     image::load_from_memory_with_format(webp, ImageFormat::WebP)
