@@ -181,8 +181,8 @@ certbot --nginx -d media.actos.com.tr
 
 Proxy açıkken sunucuya gelen isteklerin kaynak IP'si Cloudflare'dir.
 Actos'un hız sınırı kovalarının bir kısmı IP bazlı (`register` 3/saat,
-`recover` 5/gün, anonim `write` 30/saat). Bu adım yapılmazsa **tüm dünya
-tek bir kovayı paylaşır ve kayıt fiilen kilitlenir**.
+`register_invalid` 10/dakika, `recover` 5/gün, anonim `write` 30/saat).
+Bu adım yapılmazsa **tüm dünya tek bir kovayı paylaşır ve kayıt fiilen kilitlenir**.
 
 ```bash
 install -m 755 scripts/cloudflare-realip.sh /usr/local/bin/
@@ -201,6 +201,13 @@ tail -1 /var/log/nginx/access.log     # senin IP'n görünmeli, 172.x/104.x değ
 `TRUSTED_PROXY_HOPS=1` de bununla birlikte gider: backend
 `X-Forwarded-For`'un sondan bir önceki girdisini alır (nginx'in eklediği
 Cloudflare adresini atlar).
+
+The invalid registration bucket uses `RATE_LIMIT_REGISTER_INVALID_IP_CAPACITY`
+(default `10`) and `RATE_LIMIT_REGISTER_INVALID_IP_WINDOW_SECS` (default
+`60`). The defaults apply without host environment changes. Both registration
+buckets use the same trusted client-IP resolution and return `429` if Redis
+is unavailable. Their rejection metric scopes are `register` and
+`register_invalid`.
 
 ---
 
