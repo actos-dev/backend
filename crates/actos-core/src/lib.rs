@@ -23,6 +23,7 @@ pub mod idempotency;
 pub mod interaction;
 pub mod media;
 pub mod media_cleanup;
+pub mod media_optimize;
 pub mod moderation;
 pub mod notification;
 pub mod ratelimit;

@@ -370,6 +370,22 @@ psql -d actos_tatbikat -c "
   UNION ALL SELECT 'votes',    count(*) FROM votes;"
 ```
 
+### Eski görselleri küçültme
+
+Kayıplı kodlamadan önce yüklenen fotoğraflar kayıpsız ve ~10 kat büyük
+duruyor. `actos-optimize-media` onları küçültür, ekran görüntülerine ve
+çizimlere dokunmaz (`crates/actos-core/src/media_optimize.rs`). Tekrar
+koşturmak zararsız.
+
+```bash
+gh workflow run optimize-media.yml                    # yalnızca rapor
+gh workflow run optimize-media.yml -f apply=true      # önce yedek alır, sonra uygular
+gh workflow run optimize-media.yml -f apply=true -f rotate='<object_key>=270'
+```
+
+Yan duran görsel otomatik bulunamaz: özgün dosyanın EXIF'i saklanmıyor.
+Açı saat yönünde 90, 180 ya da 270.
+
 ---
 
 ## 7. Bilinen kısıtlar

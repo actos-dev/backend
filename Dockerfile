@@ -58,7 +58,8 @@ RUN cargo build --release --locked \
       --bin actos-api \
       --bin migrate \
       --bin seed \
-    && strip target/release/actos-api target/release/migrate target/release/seed
+      --bin optimize_media \
+    && strip target/release/actos-api target/release/migrate target/release/seed target/release/optimize_media
 
 # ------------------------------------------------------------- runtime ---
 #
@@ -79,6 +80,7 @@ RUN apt-get update \
 COPY --from=builder /app/target/release/actos-api /usr/local/bin/actos-api
 COPY --from=builder /app/target/release/migrate   /usr/local/bin/actos-migrate
 COPY --from=builder /app/target/release/seed      /usr/local/bin/actos-seed
+COPY --from=builder /app/target/release/optimize_media /usr/local/bin/actos-optimize-media
 
 USER actos
 

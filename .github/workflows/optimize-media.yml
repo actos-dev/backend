@@ -1,0 +1,54 @@
+# Eski görselleri küçültür, istenirse adı verilenleri döndürür
+# (docs/DEPLOYMENT.md §6). `apply` işaretli değilse yalnızca rapor verir.
+name: Optimize media
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Değişiklikleri uygula (önce yedek alınır)"
+        type: boolean
+        default: false
+      rotate:
+        description: "Döndürme: <object_key>=<90|180|270>, birden fazlaysa boşlukla"
+        required: false
+        default: ""
+
+# Dağıtımla aynı grup: container iş sürerken yeniden yaratılmasın.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  optimize:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 60
+    steps:
+      - name: Çalıştır
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+          APPLY: ${{ inputs.apply }}
+          ROTATE: ${{ inputs.rotate }}
+        run: |
+          set -euo pipefail
+          args=""
+          if [ "$APPLY" = "true" ]; then args="--apply"; fi
+          for r in $ROTATE; do
+            # Değer uzaktaki kabuğa gidiyor: beklenen biçim dışında hiçbir şey geçmesin.
+            [[ "$r" =~ ^[A-Za-z0-9_/.-]+=(90|180|270)$ ]] || { echo "geçersiz döndürme: $r"; exit 1; }
+            args="$args --rotate $r"
+          done
+
+          mkdir -p ~/.ssh
+          (umask 077; echo "$SSH_KEY" > ~/.ssh/id_ed25519)
+          echo "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+          if [ "$APPLY" = "true" ]; then
+            ssh -i ~/.ssh/id_ed25519 "$TARGET" /usr/local/bin/actos-backup.sh
+          fi
+          ssh -i ~/.ssh/id_ed25519 "$TARGET" "docker exec actos_api actos-optimize-media $args"

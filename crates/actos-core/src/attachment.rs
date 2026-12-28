@@ -337,7 +337,7 @@ pub(crate) fn object_key_uret(id_codec: &IdCodec, actor_id: i64) -> Result<Strin
 ///
 /// `ck_attachments_checksum_sha256_format` şemada 64 karakterlik küçük harf
 /// hex bekliyor; `hex::encode` tam bunu üretiyor.
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(bytes);

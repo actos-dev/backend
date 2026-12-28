@@ -116,6 +116,30 @@ impl Storage {
             .map_err(|e| StorageError::Unreachable(e.to_string()))
     }
 
+    /// Bir nesnenin baytlarını okur.
+    ///
+    /// API görselleri bucket'tan doğrudan sunuyor; bu yalnızca bakım işleri
+    /// için (bkz. `crate::media_optimize`).
+    ///
+    /// # Errors
+    /// Nesne yoksa ya da okunamazsa [`StorageError::Unreachable`].
+    pub async fn get_object(&self, object_key: &str) -> Result<Vec<u8>, StorageError> {
+        let cevap = self
+            .client
+            .get_object()
+            .bucket(&self.bucket)
+            .key(object_key)
+            .send()
+            .await
+            .map_err(|e| StorageError::Unreachable(e.to_string()))?;
+        cevap
+            .body
+            .collect()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| StorageError::Unreachable(e.to_string()))
+    }
+
     /// Bir nesneyi bucket'tan siler.
     ///
     /// S3 semantiği gereği **var olmayan bir anahtarı silmek de başarılı
