@@ -241,6 +241,42 @@ where
     .map_err(|e| Error::Internal(format!("image processing task failed: {e}")))
 }
 
+/// Daha önce saklanmış bir görselin yeniden kodlanmış hâli.
+#[derive(Debug, Clone)]
+pub struct Reencoded {
+    pub image: ProcessedImage,
+    /// Kaynak bayt akışı zaten kayıplı mıydı?
+    pub source_lossy: bool,
+}
+
+/// Bucket'taki WebP'yi yeniden kodlar; isteğe bağlı olarak önce döndürür.
+///
+/// Yüklenen özgün dosya (dolayısıyla türü ve EXIF yönü) saklanmadığı için
+/// hangi kipin uygun olduğuna çağıran karar veriyor (`crate::media_optimize`).
+///
+/// # Errors
+/// Baytlar WebP değilse ya da çözülemezse [`Error::UnsupportedMedia`];
+/// kodlama başarısız olursa [`Error::Internal`].
+pub fn reencode_stored(bytes: &[u8], rotation: Orientation, lossy: bool) -> Result<Reencoded> {
+    let mut okuyucu = ImageReader::with_format(std::io::Cursor::new(bytes), ImageFormat::WebP);
+    okuyucu.limits(decode_limits());
+    let mut gorsel = okuyucu
+        .decode()
+        .map_err(|e| Error::UnsupportedMedia(format!("could not decode stored image: {e}")))?;
+    gorsel.apply_orientation(rotation);
+
+    let onizleme = kucult(&gorsel, THUMBNAIL_DIMENSION);
+    Ok(Reencoded {
+        image: ProcessedImage {
+            width: gorsel.width(),
+            height: gorsel.height(),
+            data: webp_kodla(&gorsel, lossy)?,
+            thumbnail: webp_kodla(&onizleme, lossy)?,
+        },
+        source_lossy: webp_kayipli(bytes),
+    })
+}
+
 /// Görseli [`decode_limits`] altında çözer ve EXIF yönelimini uygular.
 ///
 /// `ImageReader::decode` yönelimi okumaya izin vermiyor, bu yüzden onun

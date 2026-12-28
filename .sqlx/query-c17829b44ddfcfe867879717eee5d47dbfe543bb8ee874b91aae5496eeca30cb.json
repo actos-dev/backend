@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE actors SET avatar_object_key = $3 WHERE id = $1 AND avatar_object_key = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c17829b44ddfcfe867879717eee5d47dbfe543bb8ee874b91aae5496eeca30cb"
+}

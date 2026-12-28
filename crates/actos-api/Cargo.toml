@@ -24,6 +24,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+image = { workspace = true }
 sqlx = { workspace = true }
 deadpool-redis = { workspace = true }
 dotenvy = { workspace = true }
@@ -50,7 +51,6 @@ utoipa-scalar = { workspace = true, features = ["axum"] }
 # image through the router, not a fixture, is the whole point of that test
 # file, and committing binary fixtures for this would be worse than just
 # encoding a tiny image at test time.
-image = { workspace = true }
 
 [lints]
 workspace = true

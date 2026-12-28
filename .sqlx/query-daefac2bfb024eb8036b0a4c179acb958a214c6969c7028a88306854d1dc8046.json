@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO attachments\n                (actor_id, content_id, object_key, byte_size, mime_type, width, height, checksum_sha256)\n            VALUES ($1, $2, $3, $4, 'image/webp', 400, 300, repeat('0', 64))\n            RETURNING id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "daefac2bfb024eb8036b0a4c179acb958a214c6969c7028a88306854d1dc8046"
+}
