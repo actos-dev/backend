@@ -22,6 +22,19 @@
 //! 5. **Kod çözme** — `image::Limits` ile ayrıca ayrılabilecek bellek de
 //!    sınırlı; başlıktaki boyutlar yalan söylüyorsa ikinci savunma hattı.
 //!
+//! ## EXIF yönelimi
+//!
+//! Telefonlar pikselleri çoğunlukla sensörün yatay düzeninde kaydedip dönüşü
+//! EXIF `Orientation` etiketine yazıyor. Çıktıda metadata kalmadığı için
+//! etiket küçültmeden ÖNCE piksellere uygulanmak zorunda; `width`, `height` ve
+//! küçük resim dönmüş görselden geliyor. İstemciler telafi etmiyor, tek
+//! doğru kaynak burası. Etiket yoksa ya da okunamıyorsa görsel olduğu gibi
+//! kalıyor — yönelim hiçbir yüklemeyi reddettirmiyor. Daha önce saklanmış
+//! görseller düzeltilemez: etiket atılmıştı.
+//!
+//! 90°'lik dönüşler ikinci bir piksel tamponu istiyor, yani en kötü durumda
+//! kod çözme tavanının iki katı (~512 MiB) kısa süreliğine ayrılıyor.
+//!
 //! ## EXIF neden ayrıca silinmiyor
 //!
 //! Silmeye gerek yok: görsel ham piksellere kod çözülüp **sıfırdan** WebP
@@ -30,7 +43,10 @@
 //! baytını taşımıyor. Konum bilgisi taşıyan bir fotoğrafın koordinatları
 //! böylece asla depolamaya ulaşmıyor.
 
-use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
+use image::{
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits,
+    imageops::FilterType, metadata::Orientation,
+};
 
 use crate::error::{Error, Result};
 
@@ -130,8 +146,7 @@ pub fn process_image(bytes: &[u8], max_bytes: usize) -> Result<ProcessedImage> {
     let mut kod_okuyucu = yeni_okuyucu(bytes)?;
     kod_okuyucu.limits(decode_limits());
 
-    let gorsel = kod_okuyucu
-        .decode()
+    let gorsel = kod_coz(kod_okuyucu, bytes, mime)
         .map_err(|_| Error::UnsupportedMedia(format!("could not decode {mime} file")))?;
 
     let normalize = kucult(&gorsel, MAX_DIMENSION);
@@ -146,6 +161,61 @@ pub fn process_image(bytes: &[u8], max_bytes: usize) -> Result<ProcessedImage> {
         width,
         height,
     })
+}
+
+/// Görseli [`decode_limits`] altında çözer ve EXIF yönelimini uygular.
+///
+/// `ImageReader::decode` yönelimi okumaya izin vermiyor, bu yüzden onun
+/// yaptıkları burada tekrarlanıyor. Dikkat: `into_decoder` çıktı tamponunu
+/// `max_alloc`'tan **düşmüyor**; `reserve` satırı silinirse bellek tavanı
+/// sessizce kaybolur.
+fn kod_coz(
+    okuyucu: ImageReader<std::io::Cursor<&[u8]>>,
+    bytes: &[u8],
+    mime: &str,
+) -> ImageResult<DynamicImage> {
+    let mut cozucu = okuyucu.into_decoder()?;
+
+    let mut limits = decode_limits();
+    limits.reserve(cozucu.total_bytes())?;
+    cozucu.set_limits(limits)?;
+
+    // WebP çözücüsünün `orientation()`'ı kullanılmıyor: `EXIF` parçasını
+    // başlığın iddia ettiği boyda (4 GB'a kadar) ayırıyor.
+    let yonelim = if mime == "image/webp" {
+        webp_yonelimi(bytes)
+    } else {
+        cozucu.orientation().ok()
+    };
+
+    let mut gorsel = DynamicImage::from_decoder(cozucu)?;
+    gorsel.apply_orientation(yonelim.unwrap_or(Orientation::NoTransforms));
+    Ok(gorsel)
+}
+
+/// WebP'nin `EXIF` parçasını kopyalamadan bulup yönelimi okur.
+///
+/// Parça yalnızca genişletilmiş (`VP8X`) biçimde geçerli; dosyaya sığmayan
+/// bir boy iddiası "yönelim yok" sayılıyor.
+fn webp_yonelimi(bytes: &[u8]) -> Option<Orientation> {
+    // 12 bayt: `RIFF`, toplam boy, `WEBP`.
+    let mut kalan = bytes.get(12..)?;
+    if !kalan.starts_with(b"VP8X") {
+        return None;
+    }
+    loop {
+        let (baslik, govde) = kalan.split_first_chunk::<8>()?;
+        let [a, b, c, d, boy @ ..] = *baslik;
+        let boy = usize::try_from(u32::from_le_bytes(boy)).ok()?;
+        if [a, b, c, d] == *b"EXIF" {
+            let exif = govde.get(..boy)?;
+            // Bazı yazıcılar JPEG'deki APP1 önekini de kopyalıyor.
+            let tiff = exif.strip_prefix(b"Exif\0\0").unwrap_or(exif);
+            return Orientation::from_exif_chunk(tiff);
+        }
+        // RIFF parçaları çift bayta hizalı.
+        kalan = govde.get(boy.checked_add(boy & 1)?..)?;
+    }
 }
 
 /// Bayt dilimi üzerinde biçimi tahmin edilmiş bir okuyucu kurar.
