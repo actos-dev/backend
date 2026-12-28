@@ -391,6 +391,9 @@ pub async fn create_post(
         Some(_) => crate::visibility::visible_community_ids(pool, Some(author.id)).await?,
     };
 
+    // Outside the transaction, errors deferred: see `process_files`.
+    let processed = crate::attachment::process_files(files, max_file_bytes).await;
+
     let mut tx = pool.begin().await?;
 
     if let Some(source_id) = cross_post_source {
@@ -497,8 +500,7 @@ pub async fn create_post(
         id_codec,
         author.id,
         row.id,
-        files,
-        max_file_bytes,
+        processed?,
         quota_bytes,
     )
     .await?;

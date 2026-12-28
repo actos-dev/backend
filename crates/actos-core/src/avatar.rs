@@ -93,7 +93,7 @@ pub async fn set_avatar(
     bytes: &[u8],
     max_bytes: usize,
 ) -> Result<String> {
-    let islenmis: ProcessedImage = media::process_image(bytes, max_bytes)?;
+    let islenmis: ProcessedImage = media::process_image_async(bytes, max_bytes).await?;
 
     // Same key shape and same rationale as `attachment::create_attachment`
     // (server-generated, never derived from client input) — see that

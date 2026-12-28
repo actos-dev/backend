@@ -91,14 +91,46 @@ pub fn thumbnail_key_for(object_key: &str) -> String {
     format!("{object_key}{THUMBNAIL_SUFFIX}")
 }
 
+/// Validates and normalizes a request's files, **before the content's
+/// transaction is opened**.
+///
+/// Image processing is slow and queues behind a process-wide limit (see
+/// [`media::process_image_async`]); running it inside the transaction would
+/// hold a pool connection and row locks for the whole wait. Callers keep the
+/// returned `Result` and `?` it at the point where the files are attached, so
+/// permission and existence errors still take precedence over file errors.
+///
+/// # Errors
+/// More than [`MAX_ATTACHMENTS_PER_CONTENT`] files (rejected before any file
+/// is opened) or a file that fails validation: [`Error::Validation`] /
+/// [`Error::UnsupportedMedia`].
+pub async fn process_files(
+    files: &[Vec<u8>],
+    max_file_bytes: usize,
+) -> Result<Vec<ProcessedImage>> {
+    if files.len() > MAX_ATTACHMENTS_PER_CONTENT {
+        return Err(Error::Validation(format!(
+            "too many files: {} given, at most {MAX_ATTACHMENTS_PER_CONTENT} allowed per post \
+             or comment",
+            files.len()
+        )));
+    }
+
+    let mut processed = Vec::with_capacity(files.len());
+    for bytes in files {
+        processed.push(media::process_image_async(bytes, max_file_bytes).await?);
+    }
+    Ok(processed)
+}
+
 /// Creates every attachment of a freshly-created post or comment, **inside
 /// the caller's transaction** — called from `crate::content::create_post`
 /// and `crate::comment::create_comment`, never on its own.
 ///
 /// **All-or-nothing.** Every file is validated and normalized (format,
-/// dimensions, decompression-bomb ceiling — see [`media::process_image`])
-/// and the whole batch is quota-checked *before any of them touches
-/// storage*. So if file 3 of 4 fails validation, files 1 and 2 were never
+/// dimensions, decompression-bomb ceiling — see [`process_files`]) before
+/// this is called, and the whole batch is quota-checked *before any of them
+/// touches storage*. So if file 3 of 4 fails validation, files 1 and 2 were never
 /// uploaded — there is nothing to clean up, and returning the error here
 /// lets the caller's transaction roll back the content row too, so nothing
 /// is written at all. The one thing this can't fully protect against is a
@@ -123,18 +155,13 @@ pub fn thumbnail_key_for(object_key: &str) -> String {
 /// move, only relocated from a dedicated `POST /uploads` handler into the
 /// content-creation path.
 ///
-/// `files.len() > `[`MAX_ATTACHMENTS_PER_CONTENT`]` is rejected outright,
-/// before any file is even opened.
-///
-/// An empty `files` is the common case (a plain text post/comment) and is
+/// An empty `processed` is the common case (a plain text post/comment) and is
 /// not an error — it returns `Ok(vec![])` immediately, without touching the
 /// quota or storage at all.
 ///
 /// # Errors
-/// More than [`MAX_ATTACHMENTS_PER_CONTENT`] files, a file that fails
-/// validation, or a batch that would exceed the quota:
-/// [`Error::Validation`] / [`Error::UnsupportedMedia`] (see
-/// [`media::process_image`]); storage unreachable: [`Error::Internal`];
+/// A batch that would exceed the quota: [`Error::Validation`]; storage
+/// unreachable: [`Error::Internal`];
 /// database error: [`Error::Database`].
 #[allow(clippy::too_many_arguments)]
 pub async fn create_for_content(
@@ -143,28 +170,12 @@ pub async fn create_for_content(
     id_codec: &IdCodec,
     actor_id: i64,
     content_id: i64,
-    files: &[Vec<u8>],
-    max_file_bytes: usize,
+    processed: Vec<ProcessedImage>,
     quota_bytes: i64,
 ) -> Result<Vec<Attachment>> {
-    if files.is_empty() {
+    if processed.is_empty() {
         return Ok(Vec::new());
     }
-
-    if files.len() > MAX_ATTACHMENTS_PER_CONTENT {
-        return Err(Error::Validation(format!(
-            "too many files: {} given, at most {MAX_ATTACHMENTS_PER_CONTENT} allowed per post \
-             or comment",
-            files.len()
-        )));
-    }
-
-    // Validate + normalize every file up front — see "All-or-nothing" above.
-    // Nothing has touched storage or the database yet at this point.
-    let processed: Vec<ProcessedImage> = files
-        .iter()
-        .map(|bytes| media::process_image(bytes, max_file_bytes))
-        .collect::<Result<Vec<_>>>()?;
 
     let batch_bytes: i64 = processed
         .iter()
