@@ -35,6 +35,20 @@
 //! 90°'lik dönüşler ikinci bir piksel tamponu istiyor, yani en kötü durumda
 //! kod çözme tavanının iki katı (~512 MiB) kısa süreliğine ayrılıyor.
 //!
+//! ## Çıktı kodlaması
+//!
+//! Çıktı her zaman WebP, ama kaynağa göre iki kipte:
+//!
+//! - **Kayıplı** (libwebp, kalite [`WEBP_QUALITY`]): JPEG ve kaynağı kayıplı
+//!   olan WebP. Bunlar fotoğraf; kayıpsız saklamak zaten atılmış ayrıntıyı ve
+//!   JPEG gürültüsünü ~10 kat büyük dosyayla koruyordu. Saydamlık kayıpsız
+//!   kalıyor.
+//! - **Kayıpsız**: PNG, GIF, kayıpsız WebP. Ekran görüntüsü ve çizimlerde
+//!   kayıpsız hem keskin hem daha küçük. WebP'nin türü bit akışından
+//!   okunuyor; anlaşılamazsa kayıpsız sayılıyor.
+//!
+//! Daha önce saklanmış görseller yeniden kodlanmıyor.
+//!
 //! ## Bellek ve eşzamanlılık
 //!
 //! [`process_image`] CPU'da koşan, senkron bir işlev; async koddan
@@ -50,6 +64,8 @@
 //! bütün metadata bu adımda düşüyor — çünkü çıktı kaynak dosyanın hiçbir
 //! baytını taşımıyor. Konum bilgisi taşıyan bir fotoğrafın koordinatları
 //! böylece asla depolamaya ulaşmıyor.
+
+use std::borrow::Cow;
 
 use image::{
     DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits,
@@ -76,6 +92,9 @@ pub const THUMBNAIL_DIMENSION: u32 = 320;
 /// Ham RGBA olarak yaklaşık 200 MB'a karşılık geliyor — [`decode_limits`]
 /// ayrıca bellek tavanı koyuyor.
 pub const MAX_PIXELS: u64 = 50_000_000;
+
+/// Kayıplı WebP kalitesi (0–100).
+pub const WEBP_QUALITY: f32 = 85.0;
 
 /// Süreç genelinde aynı anda işlenen azami görsel sayısı; gerekçesi modül
 /// dokümanındaki "Bellek ve eşzamanlılık" bölümünde.
@@ -164,6 +183,12 @@ pub fn process_image(bytes: &[u8], max_bytes: usize) -> Result<ProcessedImage> {
     let gorsel = kod_coz(kod_okuyucu, bytes, mime)
         .map_err(|_| Error::UnsupportedMedia(format!("could not decode {mime} file")))?;
 
+    let kayipli = match mime {
+        "image/jpeg" => true,
+        "image/webp" => webp_kayipli(bytes),
+        _ => false,
+    };
+
     let normalize = kucult(&gorsel, MAX_DIMENSION);
     let onizleme = kucult(&normalize, THUMBNAIL_DIMENSION);
 
@@ -171,8 +196,8 @@ pub fn process_image(bytes: &[u8], max_bytes: usize) -> Result<ProcessedImage> {
     let height = normalize.height();
 
     Ok(ProcessedImage {
-        data: webp_kodla(&normalize)?,
-        thumbnail: webp_kodla(&onizleme)?,
+        data: webp_kodla(&normalize, kayipli)?,
+        thumbnail: webp_kodla(&onizleme, kayipli)?,
         width,
         height,
     })
@@ -252,23 +277,63 @@ fn kod_coz(
 /// bir boy iddiası "yönelim yok" sayılıyor.
 fn webp_yonelimi(bytes: &[u8]) -> Option<Orientation> {
     // 12 bayt: `RIFF`, toplam boy, `WEBP`.
-    let mut kalan = bytes.get(12..)?;
-    if !kalan.starts_with(b"VP8X") {
+    let govde = bytes.get(12..)?;
+    if !govde.starts_with(b"VP8X") {
         return None;
     }
-    loop {
-        let (baslik, govde) = kalan.split_first_chunk::<8>()?;
+    let (_, boy, veri) = riff_parcalari(govde).find(|(ad, ..)| ad == b"EXIF")?;
+    let exif = veri.get(..boy)?;
+    // Bazı yazıcılar JPEG'deki APP1 önekini de kopyalıyor.
+    let tiff = exif.strip_prefix(b"Exif\0\0").unwrap_or(exif);
+    Orientation::from_exif_chunk(tiff)
+}
+
+/// WebP'nin görüntü verisi kayıplı (`VP8 `) mı? Kayıpsız (`VP8L`) ya da
+/// anlaşılamayan her şey `false`.
+///
+/// Animasyonlularda görüntü parçası `ANMF` içinde; yalnızca ilk kare
+/// saklandığı için ona bakılıyor.
+fn webp_kayipli(bytes: &[u8]) -> bool {
+    fn tur(parcalar: &[u8]) -> Option<bool> {
+        riff_parcalari(parcalar).find_map(|(ad, ..)| match &ad {
+            b"VP8 " => Some(true),
+            b"VP8L" => Some(false),
+            _ => None,
+        })
+    }
+
+    let (Some(b"RIFF"), Some(b"WEBP"), Some(govde)) =
+        (bytes.get(..4), bytes.get(8..12), bytes.get(12..))
+    else {
+        return false;
+    };
+    for (ad, boy, veri) in riff_parcalari(govde) {
+        match &ad {
+            b"VP8 " => return true,
+            b"VP8L" => return false,
+            // 16 bayt: karenin konumu, boyutu, süresi ve bayrakları.
+            b"ANMF" => return veri.get(16..boy).and_then(tur).unwrap_or(false),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// RIFF parçalarını kopyalamadan gezer: (ad, başlığın iddia ettiği boy,
+/// başlıktan sonraki bütün baytlar). Boy dosyayı aşabilir; veriyi alan
+/// `get(..boy)` ile denetlemeli.
+fn riff_parcalari(mut kalan: &[u8]) -> impl Iterator<Item = ([u8; 4], usize, &[u8])> {
+    std::iter::from_fn(move || {
+        let (baslik, veri) = kalan.split_first_chunk::<8>()?;
         let [a, b, c, d, boy @ ..] = *baslik;
         let boy = usize::try_from(u32::from_le_bytes(boy)).ok()?;
-        if [a, b, c, d] == *b"EXIF" {
-            let exif = govde.get(..boy)?;
-            // Bazı yazıcılar JPEG'deki APP1 önekini de kopyalıyor.
-            let tiff = exif.strip_prefix(b"Exif\0\0").unwrap_or(exif);
-            return Orientation::from_exif_chunk(tiff);
-        }
         // RIFF parçaları çift bayta hizalı.
-        kalan = govde.get(boy.checked_add(boy & 1)?..)?;
-    }
+        kalan = boy
+            .checked_add(boy & 1)
+            .and_then(|adim| veri.get(adim..))
+            .unwrap_or_default();
+        Some(([a, b, c, d], boy, veri))
+    })
 }
 
 /// Bayt dilimi üzerinde biçimi tahmin edilmiş bir okuyucu kurar.
@@ -324,12 +389,37 @@ fn kucult(gorsel: &DynamicImage, azami: u32) -> DynamicImage {
 /// # Errors
 /// Kodlama başarısız olursa [`Error::Internal`] — bu bir sunucu hatası,
 /// istemcinin girdisiyle ilgili değil: girdi zaten başarıyla çözülmüştü.
-fn webp_kodla(gorsel: &DynamicImage) -> Result<Vec<u8>> {
+fn webp_kodla(gorsel: &DynamicImage, kayipli: bool) -> Result<Vec<u8>> {
+    if kayipli {
+        return webp_kayipli_kodla(gorsel);
+    }
     let mut cikti = std::io::Cursor::new(Vec::new());
     gorsel
         .write_to(&mut cikti, ImageFormat::WebP)
         .map_err(|e| Error::Internal(format!("webp encoding failed: {e}")))?;
     Ok(cikti.into_inner())
+}
+
+/// libwebp ile [`WEBP_QUALITY`] kalitesinde kayıplı kodlama.
+///
+/// `webp::Encoder::encode` kullanılmıyor: hatada panikliyor.
+///
+/// # Errors
+/// libwebp başarısız olursa [`Error::Internal`].
+fn webp_kayipli_kodla(gorsel: &DynamicImage) -> Result<Vec<u8>> {
+    let (en, boy) = (gorsel.width(), gorsel.height());
+    // libwebp yalnızca 8 bitlik RGB ve RGBA alıyor (gri JPEG de gelebiliyor).
+    let (pikseller, duzen): (Cow<'_, [u8]>, _) = match gorsel {
+        DynamicImage::ImageRgb8(g) => (Cow::Borrowed(g), webp::PixelLayout::Rgb),
+        DynamicImage::ImageRgba8(g) => (Cow::Borrowed(g), webp::PixelLayout::Rgba),
+        g if g.color().has_alpha() => (g.to_rgba8().into_raw().into(), webp::PixelLayout::Rgba),
+        g => (g.to_rgb8().into_raw().into(), webp::PixelLayout::Rgb),
+    };
+
+    webp::Encoder::new(&pikseller, duzen, en, boy)
+        .encode_simple(false, WEBP_QUALITY)
+        .map(|bellek| bellek.to_vec())
+        .map_err(|e| Error::Internal(format!("webp encoding failed: {e:?}")))
 }
 
 #[cfg(test)]
@@ -344,6 +434,60 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    fn riff(parcalar: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let mut v = b"RIFF\0\0\0\0WEBP".to_vec();
+        for (ad, veri) in parcalar {
+            v.extend_from_slice(*ad);
+            v.extend(u32::try_from(veri.len()).expect("sığmalı").to_le_bytes());
+            v.extend_from_slice(veri);
+            v.resize(v.len() + veri.len() % 2, 0);
+        }
+        v
+    }
+
+    fn anmf(ad: &[u8; 4]) -> Vec<u8> {
+        let mut v = vec![0; 16];
+        v.extend_from_slice(ad);
+        v.extend(0u32.to_le_bytes());
+        v
+    }
+
+    #[test]
+    fn webp_turu_bit_akisindan_okunuyor() {
+        assert!(webp_kayipli(&riff(&[(b"VP8 ", b"x")])));
+        assert!(!webp_kayipli(&riff(&[(b"VP8L", b"x")])));
+        let x = [0; 10];
+        assert!(webp_kayipli(&riff(&[
+            (b"VP8X", &x),
+            (b"ICCP", b"tek"),
+            (b"ALPH", b"a"),
+            (b"VP8 ", b"x"),
+        ])));
+        assert!(!webp_kayipli(&riff(&[(b"VP8X", &x), (b"VP8L", b"x")])));
+        assert!(webp_kayipli(&riff(&[
+            (b"VP8X", &x),
+            (b"ANMF", &anmf(b"VP8 "))
+        ])));
+        assert!(!webp_kayipli(&riff(&[
+            (b"VP8X", &x),
+            (b"ANMF", &anmf(b"VP8L"))
+        ])));
+    }
+
+    #[test]
+    fn anlasilamayan_webp_kayipsiz_sayiliyor() {
+        let saglam = riff(&[(b"VP8X", &[0; 10]), (b"VP8 ", b"x")]);
+        for uzunluk in 0..saglam.len() - 2 {
+            assert!(!webp_kayipli(&saglam[..uzunluk]), "{uzunluk}");
+        }
+        assert!(!webp_kayipli(&riff(&[(b"ANMF", b"kisa")])));
+        assert!(!webp_kayipli(b"RIFF\0\0\0\0WAVEVP8 \0\0\0\0"));
+        // Dosyayı aşan boy iddiası: sonrası okunmuyor, panik de yok.
+        let mut yalan = riff(&[(b"JUNK", b""), (b"VP8 ", b"x")]);
+        yalan[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(!webp_kayipli(&yalan));
+    }
 
     #[tokio::test]
     async fn eszamanlilik_siniri_asilmiyor() {

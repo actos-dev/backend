@@ -40,6 +40,7 @@ ammonia = { workspace = true }
 # Görsel işleme (Faz 13)
 image = { workspace = true }
 infer = { workspace = true }
+webp = { workspace = true }
 
 # Görsel işleme async iş parçacıklarının dışında, sınırlı sayıda koşuyor.
 tokio = { workspace = true }
