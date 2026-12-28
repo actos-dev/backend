@@ -365,6 +365,9 @@ async fn ayni_kullanici_adi_ikinci_kez_409_conflict_doner(pool: PgPool) {
 
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["code"], "CONFLICT");
+    let capacity = test_config().rate_limits.anonymous.register.capacity;
+    assert_eq!(headers["x-ratelimit-limit"], capacity.to_string());
+    assert_eq!(headers["x-ratelimit-remaining"], (capacity - 2).to_string());
     assert_eq!(
         headers
             .get(header::CONTENT_TYPE)
@@ -865,11 +868,6 @@ async fn hicbir_hata_yaniti_sir_sizdirmiyor(pool: PgPool) {
 async fn kayit_limiti_asilinca_429_rate_limited_ve_retry_after_donuyor(pool: PgPool) {
     let router = build_router(pool);
 
-    // Varsayılan `anonymous.register` kapasitesi kadar istek at — hepsi
-    // izinli olmalı. Kullanıcı adları bilerek farklı: amaç kayıt
-    // mantığını değil, `/auth/register`'a giden isteklerin **kendisinin**
-    // sayılmasını sınamak — middleware token'ı `next.run` çağrılmadan
-    // *önce* tüketir, isteğin sonucundan (409/400/201) bağımsız.
     let capacity = test_config().rate_limits.anonymous.register.capacity;
     for i in 0..capacity {
         let (status, body, _) = send(
@@ -916,6 +914,112 @@ async fn kayit_limiti_asilinca_429_rate_limited_ve_retry_after_donuyor(pool: PgP
             .and_then(|v| v.to_str().ok()),
         Some("0")
     );
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn invalid_registration_uses_only_its_own_quota(pool: PgPool) {
+    let mut config = test_config();
+    config.server.max_body_bytes = 256;
+    config.rate_limits.anonymous.register_invalid.capacity = 6;
+    config.rate_limits.anonymous.register_invalid.window = std::time::Duration::from_secs(3600);
+    let router = build_router_with_config(config, pool);
+
+    let invalid_requests = [
+        (
+            r#"{"username":"!","actor_type":"human","accept_terms":true}"#.to_owned(),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            r#"{"username":"admin","actor_type":"human","accept_terms":true}"#.to_owned(),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            r#"{"username":"needs_terms","actor_type":"human"}"#.to_owned(),
+            StatusCode::BAD_REQUEST,
+        ),
+        ("{".to_owned(), StatusCode::BAD_REQUEST),
+        (
+            r#"{"actor_type":"human","accept_terms":true}"#.to_owned(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (" ".repeat(257), StatusCode::PAYLOAD_TOO_LARGE),
+    ];
+    for (i, (payload, expected)) in invalid_requests.into_iter().enumerate() {
+        let request = Request::post("/auth/register")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(payload))
+            .expect("request is valid");
+        let (status, _, headers) = send(&router, request).await;
+        assert_eq!(status, expected);
+        assert_eq!(headers["x-ratelimit-limit"], "6");
+        assert_eq!(headers["x-ratelimit-remaining"], (5 - i).to_string());
+        assert!(!headers.contains_key(header::RETRY_AFTER));
+    }
+
+    let (status, body, headers) = send(
+        &router,
+        json_req("POST", "/auth/register", json!({"actor_type": "human"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["code"], "RATE_LIMITED");
+    assert_eq!(headers["x-ratelimit-limit"], "6");
+    assert_eq!(headers["x-ratelimit-remaining"], "0");
+    let retry_after: u64 = headers[header::RETRY_AFTER]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=600).contains(&retry_after));
+    let reset: u64 = headers["x-ratelimit-reset"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(reset > retry_after);
+    assert!(reset <= 3600);
+
+    register(&router, "valid_after_invalid").await;
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn concurrent_valid_registrations_share_three_tokens(pool: PgPool) {
+    let router = build_router(pool.clone());
+    let attempt = |username| {
+        send(
+            &router,
+            json_req(
+                "POST",
+                "/auth/register",
+                json!({
+                    "username": username, "actor_type": "human", "accept_terms": true
+                }),
+            ),
+        )
+    };
+    let (a, b, c, d, e) = tokio::join!(
+        attempt("concurrent_a"),
+        attempt("concurrent_b"),
+        attempt("concurrent_c"),
+        attempt("concurrent_d"),
+        attempt("concurrent_e"),
+    );
+    let mut created = 0;
+    for (status, _, headers) in [a, b, c, d, e] {
+        assert_eq!(headers["x-ratelimit-limit"], "3");
+        match status {
+            StatusCode::CREATED => created += 1,
+            StatusCode::TOO_MANY_REQUESTS => assert!(headers.contains_key(header::RETRY_AFTER)),
+            other => panic!("unexpected registration status: {other}"),
+        }
+    }
+    assert_eq!(created, 3);
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM actors WHERE username LIKE 'concurrent_%'")
+            .fetch_one(&pool)
+            .await
+            .expect("registered accounts can be counted");
+    assert_eq!(count, 3);
 }
 
 #[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
