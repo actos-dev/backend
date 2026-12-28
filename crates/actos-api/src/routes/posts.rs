@@ -19,6 +19,7 @@ use actos_core::{
     content as core_content,
     id::{Community as CommunityIdKind, Content as ContentIdKind, IdCodec},
     idempotency::{Begin as IdempotencyBegin, StoredResponse},
+    views::{self, Counts, Seen},
 };
 use actos_types::{
     auth::ActorSummary,
@@ -30,7 +31,7 @@ use actos_types::{
 use axum::{
     Json,
     extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -44,6 +45,7 @@ use crate::{
     openapi::{Conflict, Forbidden, Gone, NotFound, RateLimited, Unauthorized, ValidationFailed},
     routes::actors::{decode_cursor, parse_limit},
     routes::auth::{actor_summary, actor_type_str, encode_actor_id},
+    routes::views::Source,
     state::AppState,
 };
 
@@ -271,6 +273,7 @@ pub(crate) struct ContentDetails<'a> {
     state: &'a AppState,
     avatars: HashMap<i64, String>,
     attachments: HashMap<i64, Vec<Attachment>>,
+    views: HashMap<i64, Counts>,
 }
 
 impl<'a> ContentDetails<'a> {
@@ -292,9 +295,10 @@ impl<'a> ContentDetails<'a> {
         }
 
         let author_ids: Vec<_> = author_ids.into_iter().collect();
-        let (avatars, attachments) = tokio::try_join!(
+        let (avatars, attachments, views) = tokio::try_join!(
             actos_core::actor::avatar_keys_for(state.db(), &author_ids),
             attachment::list_for_contents(state.db(), &content_ids),
+            views::totals_for(state.db(), &content_ids),
         )
         .map_err(|e| ApiError::new(e).with_request_id(headers))?;
 
@@ -310,6 +314,7 @@ impl<'a> ContentDetails<'a> {
             state,
             avatars: avatars.into_iter().collect(),
             attachments: by_content,
+            views: views.into_iter().collect(),
         })
     }
 
@@ -425,6 +430,7 @@ fn content_summary(
         )?
     };
 
+    let views = details.views.get(&content.id).copied().unwrap_or_default();
     let deleted = content.deleted_at.is_some();
     let (title, body) = if deleted {
         (None, "[deleted]".to_owned())
@@ -491,6 +497,8 @@ fn content_summary(
         upvotes: content.upvotes,
         downvotes: content.downvotes,
         comment_count: content.comment_count,
+        impression_count: views.impressions,
+        open_count: views.opens,
         created_at: content.created_at.to_rfc3339(),
         edited_at: content.edited_at.map(|t| t.to_rfc3339()),
         attachments: Some(attachments),
@@ -727,7 +735,9 @@ async fn create_post(
     )
 )]
 async fn get_post(
+    method: Method,
     current: OptionalActor,
+    source: Source,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<PostFieldsQuery>,
@@ -754,6 +764,30 @@ async fn get_post(
 
     let selected_fields = fields::parse_fields(query.fields.as_deref());
     let json = fields::apply_fields(&summary, selected_fields.as_deref(), &headers)?;
+
+    if method == Method::GET && !source.client.reports_opens() {
+        let viewer = source.viewer(&current);
+        // In the background: reading must not wait for, or fail with, counting.
+        tokio::spawn(async move {
+            let seen = Seen {
+                opens: vec![content_id],
+                ..Seen::default()
+            };
+            if let Err(err) = state
+                .views()
+                .record(
+                    state.db(),
+                    &viewer,
+                    source.client,
+                    &seen,
+                    &viewer_communities,
+                )
+                .await
+            {
+                tracing::warn!(error = %err, "open could not be counted");
+            }
+        });
+    }
 
     Ok(Json(json))
 }

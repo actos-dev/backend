@@ -368,6 +368,8 @@ pub struct ScopeLimits {
     /// üzerindeki gerekçe — sık yoklanması teşvik edilen bir uç, genel
     /// `read` kovasıyla paylaşılırsa ikisi birbirinin kotasını tüketir).
     pub inbox: RateLimitConfig,
+    /// `POST /views`.
+    pub view: RateLimitConfig,
 }
 
 /// Kimliksiz (IP başına) istekler için scope başına limitler.
@@ -387,6 +389,8 @@ pub struct AnonymousLimits {
     /// `crate::ratelimit` modül dokümantasyonu) bir karar üretebilmesi
     /// için bu kademenin var olması gerekiyor — bkz. [`ScopeLimits::inbox`].
     pub inbox: RateLimitConfig,
+    /// `POST /views`.
+    pub view: RateLimitConfig,
     /// A single, conservative bucket for all other write endpoints that
     /// aren't otherwise tabulated (e.g. follow, delete). [`Scope::Write`],
     /// and — for unauthenticated requests — scopes like [`Scope::Post`]/
@@ -429,6 +433,7 @@ impl LimitTable {
                 Scope::Read => self.actor.read,
                 Scope::Search => self.actor.search,
                 Scope::Inbox => self.actor.inbox,
+                Scope::View => self.actor.view,
                 // Register/Recover/Write were never tabulated for
                 // authenticated actors (only defined per IP) — if an
                 // authenticated caller ends up hitting these scopes
@@ -443,6 +448,7 @@ impl LimitTable {
                 Scope::Read => self.anonymous.read,
                 Scope::Search => self.anonymous.search,
                 Scope::Inbox => self.anonymous.inbox,
+                Scope::View => self.anonymous.view,
                 Scope::Post | Scope::Comment | Scope::Vote | Scope::Write => self.anonymous.write,
             },
         }
@@ -515,6 +521,12 @@ impl LimitTable {
                     300,
                     60
                 ),
+                view: rl!(
+                    "RATE_LIMIT_VIEW_CAPACITY",
+                    "RATE_LIMIT_VIEW_WINDOW_SECS",
+                    60,
+                    60
+                ),
             },
             anonymous: AnonymousLimits {
                 register: rl!(
@@ -557,6 +569,12 @@ impl LimitTable {
                     30,
                     60
                 ),
+                view: rl!(
+                    "RATE_LIMIT_VIEW_IP_CAPACITY",
+                    "RATE_LIMIT_VIEW_IP_WINDOW_SECS",
+                    60,
+                    60
+                ),
             },
         };
 
@@ -575,6 +593,8 @@ impl LimitTable {
             ("RATE_LIMIT_READ_CAPACITY", self.actor.read),
             ("RATE_LIMIT_SEARCH_CAPACITY", self.actor.search),
             ("RATE_LIMIT_INBOX_CAPACITY", self.actor.inbox),
+            ("RATE_LIMIT_VIEW_CAPACITY", self.actor.view),
+            ("RATE_LIMIT_VIEW_IP_CAPACITY", self.anonymous.view),
             ("RATE_LIMIT_REGISTER_IP_CAPACITY", self.anonymous.register),
             ("RATE_LIMIT_RECOVER_IP_CAPACITY", self.anonymous.recover),
             ("RATE_LIMIT_READ_IP_CAPACITY", self.anonymous.read),

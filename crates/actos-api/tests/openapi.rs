@@ -168,6 +168,7 @@ const EXPECTED_PATHS: &[&str] = &[
     "/posts",
     "/posts/{id}",
     "/actors/{username}/posts",
+    "/views",
     // comments
     "/posts/{id}/comments",
     "/comments/{id}",

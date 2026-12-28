@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO post_view_totals AS t (content_id, impressions, opens)\n        SELECT * FROM unnest($1::bigint[], $2::bigint[], $3::bigint[])\n        ON CONFLICT (content_id) DO UPDATE\n        SET impressions = t.impressions + excluded.impressions,\n            opens = t.opens + excluded.opens\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a86234fb8be15489510a027501fc6c0c48c27b99e613336150b9b68918bc29df"
+}

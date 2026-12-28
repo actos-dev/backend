@@ -52,6 +52,7 @@ pub mod notification;
 
 /// Response types for the file upload endpoints.
 pub mod upload;
+pub mod views;
 
 /// Machine-readable error codes.
 ///

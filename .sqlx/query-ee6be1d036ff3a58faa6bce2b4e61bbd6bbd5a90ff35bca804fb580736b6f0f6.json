@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT content_id, impressions, opens FROM post_view_totals WHERE content_id = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "content_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "post_view_totals",
+            "name": "content_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "impressions",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "post_view_totals",
+            "name": "impressions"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "opens",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "post_view_totals",
+            "name": "opens"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ee6be1d036ff3a58faa6bce2b4e61bbd6bbd5a90ff35bca804fb580736b6f0f6"
+}

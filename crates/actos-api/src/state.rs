@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use actos_core::{
     Config, Storage, cursor::CursorCodec, id::IdCodec, idempotency::IdempotencyStore,
-    ratelimit::RateLimiter,
+    ratelimit::RateLimiter, views::ViewCounter,
 };
 use deadpool_redis::Pool as RedisPool;
 use sqlx::PgPool;
@@ -34,6 +34,7 @@ struct Inner {
     // Aynı gerekçeyle `Arc`: `IdempotencyStore` de klonlanabilir olmak
     // zorunda değil, tek örneği `AppState` içinde paylaşılıyor.
     idempotency: Arc<IdempotencyStore>,
+    views: ViewCounter,
 }
 
 impl AppState {
@@ -59,6 +60,11 @@ impl AppState {
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
+                views: ViewCounter::new(
+                    redis.clone(),
+                    rate_limiter.key_prefix(),
+                    &config.security.cursor_signing_key,
+                ),
                 config,
                 db,
                 redis,
@@ -79,6 +85,11 @@ impl AppState {
     #[must_use]
     pub fn db(&self) -> &PgPool {
         &self.inner.db
+    }
+
+    #[must_use]
+    pub fn views(&self) -> &ViewCounter {
+        &self.inner.views
     }
 
     #[must_use]

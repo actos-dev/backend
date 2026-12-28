@@ -16,7 +16,7 @@ use std::{
 
 use axum::{
     extract::{ConnectInfo, Request, State},
-    http::{HeaderMap, HeaderName, HeaderValue, Method},
+    http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -98,6 +98,12 @@ fn classify(method: &Method, path: &str) -> Option<Scope> {
     // Kaydetme (`/save`) ve takip (`/follow`) bilerek `Scope::Vote`'a
     // girmiyor: onlar sıralamayı etkilemeyen kişisel işaretler, oy kadar
     // sıkı bir kovayı hak etmiyorlar — genel `Write` kovasına düşüyorlar.
+    // Reported in the background while a reader scrolls: it must not use up
+    // the quota for what they do on purpose.
+    if *method == Method::POST && path == "/views" {
+        return Some(Scope::View);
+    }
+
     if *method == Method::PUT && path.ends_with("/vote") {
         return Some(Scope::Vote);
     }
@@ -155,9 +161,12 @@ fn classify(method: &Method, path: &str) -> Option<Scope> {
 /// eklenmediyse) mevcut olmayabilir — bu durumda çökmek yerine loglayıp
 /// `0.0.0.0`'a düşülür (yalnızca test/yanlış-kurulum senaryosu; üretimde
 /// `main.rs` bunu garanti eder).
-fn resolve_client_ip(req: &Request, trusted_proxy_hops: usize) -> IpAddr {
-    let socket = req
-        .extensions()
+pub(crate) fn resolve_client_ip(
+    extensions: &Extensions,
+    headers: &HeaderMap,
+    trusted_proxy_hops: usize,
+) -> IpAddr {
+    let socket = extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0.ip())
         .unwrap_or_else(|| {
@@ -167,10 +176,7 @@ fn resolve_client_ip(req: &Request, trusted_proxy_hops: usize) -> IpAddr {
             IpAddr::V4(Ipv4Addr::UNSPECIFIED)
         });
 
-    let xff = req
-        .headers()
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok());
+    let xff = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
 
     client_ip::resolve(socket, xff, trusted_proxy_hops)
 }
@@ -267,7 +273,8 @@ pub async fn enforce(State(state): State<AppState>, req: Request, next: Next) ->
         // aynı şekilde IP başına sınırlanır — bir istemci geçersiz key'ler
         // deneyerek hız sınırını atlatamamalı.
         _ => Subject::Ip(resolve_client_ip(
-            &req,
+            req.extensions(),
+            req.headers(),
             state.config().server.trusted_proxy_hops,
         )),
     };

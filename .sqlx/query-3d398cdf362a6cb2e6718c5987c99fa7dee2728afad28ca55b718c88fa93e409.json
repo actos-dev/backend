@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO post_view_daily AS d\n            (content_id, day, client, viewer_kind, impressions, opens)\n        SELECT id, (now() AT TIME ZONE 'UTC')::date, $4, $5, i, o\n        FROM unnest($1::bigint[], $2::bigint[], $3::bigint[]) AS v (id, i, o)\n        ON CONFLICT (content_id, day, client, viewer_kind) DO UPDATE\n        SET impressions = d.impressions + excluded.impressions,\n            opens = d.opens + excluded.opens\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8Array",
+        "Int8Array",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3d398cdf362a6cb2e6718c5987c99fa7dee2728afad28ca55b718c88fa93e409"
+}
