@@ -40,10 +40,11 @@ docker exec actos_postgres pg_dumpall -U "$POSTGRES_USER" --globals-only \
 # `mc mirror --remove`: silinen dosyalar aynada da silinir. Bu bilinçli —
 # ayna diskteki gerçek durumu yansıtsın; tarihsel sürümler için tarih
 # damgalı dizinler (yukarıdaki $BUGUN) yeterli.
+# İmaj docker-compose.prod.yml ile aynı; minio/mc Docker Hub'dan kalktı.
 docker run --rm --network actos_network \
     -v "$DIZIN:/yedek" \
     -e MC_HOST_actos="http://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@minio:9000" \
-    minio/mc:latest \
+    ghcr.io/netvark/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727 \
     mirror --overwrite --remove "actos/${MINIO_BUCKET}" "/yedek/minio"
 
 # --- Doğrulama ------------------------------------------------------------
