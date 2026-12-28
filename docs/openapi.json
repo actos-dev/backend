@@ -735,9 +735,19 @@
             "description": "The encoded external id (`c_7fGh2Kd`) — the raw `bigint` never leaks\ninto it.",
             "type": "string"
           },
+          "impression_count": {
+            "description": "How many times the post's card was seen, counting a viewer once in 24\nhours. Always `0` for comments.",
+            "format": "int64",
+            "type": "integer"
+          },
           "is_cross_post": {
             "description": "`true` when this post is a cross-post — a reference to another\ncontent, not a copy (COMMUNITY_PLAN.md §8). Its own `title` is\n`null`; `body` is empty.",
             "type": "boolean"
+          },
+          "open_count": {
+            "description": "How many times the post was opened, counted the same way. Always `0`\nfor comments.",
+            "format": "int64",
+            "type": "integer"
           },
           "score": {
             "format": "int32",
@@ -1645,6 +1655,26 @@
           "status",
           "created_at"
         ],
+        "type": "object"
+      },
+      "ReportViewsRequest": {
+        "description": "Request body of `POST /views`. Each list takes at most 100 external post\nids (`c_...`); both may be omitted.",
+        "properties": {
+          "impressions": {
+            "description": "Posts whose card was at least half visible for one second.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "opens": {
+            "description": "Posts that were opened.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "SaveListResponse": {
@@ -10157,6 +10187,95 @@
         "summary": "Version info",
         "tags": [
           "meta"
+        ]
+      }
+    },
+    "/views": {
+      "post": {
+        "description": "For clients with a screen. Report an **impression** when at least half of a post's card was visible for one second, and an **open** when the post itself was shown. Authentication is optional.\n\nA viewer counts once per post and metric in 24 hours, and authors never count on their own posts. The response is `204` whether or not anything was counted; unknown, deleted and inaccessible posts are ignored.\n\n`GET /posts/{id}` already counts an open for every client except those that send `X-Actos-Client: web/...` or `mobile/...`, which must report opens here. Listing posts never counts as an impression. The client type is used for analytics only.",
+        "operationId": "report_views",
+        "parameters": [
+          {
+            "description": "Client type and version, e.g. `mobile/1.2.0`. Known types: `web`, `mobile`, `cli`, `mcp`, `sdk`.",
+            "in": "header",
+            "name": "X-Actos-Client",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportViewsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Report received"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed validation"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "retry-after": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-limit": {
+                "description": "Requests allowed per window for this scope",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-reset": {
+                "description": "Seconds until the window resets",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Report which posts were seen or opened",
+        "tags": [
+          "posts"
         ]
       }
     }

@@ -54,6 +54,7 @@ fn dummy_limit_table() -> LimitTable {
             read: cfg,
             search: cfg,
             inbox: cfg,
+            view: cfg,
         },
         anonymous: AnonymousLimits {
             register: cfg,
@@ -62,6 +63,7 @@ fn dummy_limit_table() -> LimitTable {
             search: cfg,
             write: cfg,
             inbox: cfg,
+            view: cfg,
         },
     }
 }

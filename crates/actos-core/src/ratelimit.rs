@@ -122,6 +122,8 @@ pub enum Scope {
     /// istemci inbox'ını kontrol edemez hâle gelirdi) — ikisinin kullanım
     /// desenleri birbirinden bağımsız, kotaları da öyle olmalı.
     Inbox,
+    /// `POST /views`: background reports sent while a reader scrolls.
+    View,
 }
 
 impl Scope {
@@ -138,6 +140,7 @@ impl Scope {
             Self::Write => "write",
             Self::Search => "search",
             Self::Inbox => "inbox",
+            Self::View => "view",
         }
     }
 }
@@ -345,6 +348,12 @@ impl RateLimiter {
             limits,
             key_prefix: key_prefix.into(),
         }
+    }
+
+    /// The Redis key prefix; empty in production, unique per test.
+    #[must_use]
+    pub fn key_prefix(&self) -> &str {
+        &self.key_prefix
     }
 
     /// Bir istek için hız sınırlama kararı üretir.
@@ -618,6 +627,7 @@ pub fn config_from_json(value: &serde_json::Value, scope: Scope) -> Option<RateL
         Scope::Read => ("reads_per_minute", Duration::from_secs(60)),
         Scope::Search => ("searches_per_minute", Duration::from_secs(60)),
         Scope::Inbox => ("inbox_per_minute", Duration::from_secs(60)),
+        Scope::View => ("view_reports_per_minute", Duration::from_secs(60)),
         Scope::Register | Scope::Recover | Scope::Write => return None,
     };
 

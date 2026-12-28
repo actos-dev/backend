@@ -146,6 +146,14 @@ pub struct ContentSummary {
     pub upvotes: i32,
     pub downvotes: i32,
     pub comment_count: i32,
+    /// How many times the post's card was seen, counting a viewer once in 24
+    /// hours. Always `0` for comments.
+    #[serde(default)]
+    pub impression_count: i64,
+    /// How many times the post was opened, counted the same way. Always `0`
+    /// for comments.
+    #[serde(default)]
+    pub open_count: i64,
     /// RFC 3339.
     pub created_at: String,
     /// RFC 3339. `None` means it was never edited.

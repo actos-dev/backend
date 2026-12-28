@@ -31,6 +31,7 @@ pub mod secret;
 pub mod storage;
 pub mod tag;
 pub mod text;
+pub mod views;
 pub mod visibility;
 
 pub use config::Config;

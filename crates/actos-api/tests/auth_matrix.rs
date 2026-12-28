@@ -583,6 +583,7 @@ const MATRIX_OPERATIONS: &[(&str, &str)] = &[
     ("POST", "/me/inbox/read"),
     // --- feed_arama_etiket_uclarinin_yetki_matrisi ---
     ("GET", "/feed"),
+    ("POST", "/views"),
     ("GET", "/feed/following"),
     ("GET", "/search"),
     ("GET", "/tags"),
@@ -2121,6 +2122,30 @@ async fn feed_arama_etiket_uclarinin_yetki_matrisi(pool: PgPool) {
     let _ = banned_id;
 
     seed_post_with_tag(&router, &owner_key, "etiketli post", "amyetkietiketi").await;
+
+    // --- POST /views — kimlik isteğe bağlı, okuyan herkes bildirebilir ---
+    assert_status(
+        &router,
+        maybe_auth_json_req("POST", "/views", None, json!({})),
+        StatusCode::NO_CONTENT,
+        "POST /views [anon]",
+    )
+    .await;
+    for (rol, token) in [
+        ("normal", &normal_key),
+        ("sahip", &owner_key),
+        ("moderator", &mod_key),
+        ("admin", &admin_key),
+        ("banli", &banned_key),
+    ] {
+        assert_status(
+            &router,
+            auth_json_req("POST", "/views", token, json!({})),
+            StatusCode::NO_CONTENT,
+            &format!("POST /views [{rol}]"),
+        )
+        .await;
+    }
 
     // --- GET /feed — kimlik gerektirmiyor, tamamen herkese açık ---
     assert_status(
