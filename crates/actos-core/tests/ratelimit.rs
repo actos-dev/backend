@@ -58,6 +58,7 @@ fn dummy_limit_table() -> LimitTable {
         },
         anonymous: AnonymousLimits {
             register: cfg,
+            register_invalid: cfg,
             recover: cfg,
             read: cfg,
             search: cfg,

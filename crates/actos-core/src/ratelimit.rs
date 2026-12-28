@@ -103,6 +103,7 @@ pub enum Scope {
     Comment,
     Vote,
     Register,
+    RegisterInvalid,
     Recover,
     Write,
     /// `GET /search`. Genel `Read`'den **ayrı** bir kova — bkz.
@@ -136,6 +137,7 @@ impl Scope {
             Self::Comment => "comment",
             Self::Vote => "vote",
             Self::Register => "register",
+            Self::RegisterInvalid => "register_invalid",
             Self::Recover => "recover",
             Self::Write => "write",
             Self::Search => "search",
@@ -628,7 +630,7 @@ pub fn config_from_json(value: &serde_json::Value, scope: Scope) -> Option<RateL
         Scope::Search => ("searches_per_minute", Duration::from_secs(60)),
         Scope::Inbox => ("inbox_per_minute", Duration::from_secs(60)),
         Scope::View => ("view_reports_per_minute", Duration::from_secs(60)),
-        Scope::Register | Scope::Recover | Scope::Write => return None,
+        Scope::Register | Scope::RegisterInvalid | Scope::Recover | Scope::Write => return None,
     };
 
     let capacity = value.get(key)?.as_u64()?;

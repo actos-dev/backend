@@ -731,25 +731,31 @@ async fn auth_uclarinin_yetki_matrisi(pool: PgPool) {
         seed_actor_with_recovery(&raw_pool, "am_auth_banned").await;
     banla(&raw_pool, owner_id, "am_auth_banned").await;
 
-    // --- POST /auth/register — çağıranın kimliği/rolü tamamen alakasız,
-    // her zaman herkese açık (bkz. handler: `CurrentActor` hiç kullanmıyor).
-    for (rol, token) in [
+    // Use a fresh client IP for each role to test authorization independently
+    // of the registration bucket that all credentials at one IP share.
+    let roles = [
         ("anon", None),
         ("normal", Some(normal_key.as_str())),
         ("sahip", Some(owner_key.as_str())),
         ("moderator", Some(mod_key.as_str())),
         ("admin", Some(admin_key.as_str())),
         ("banli", Some(banned_key.as_str())),
-    ] {
+    ];
+    for (host, (rol, token)) in (1_u8..).zip(roles) {
         let username = format!("am_reg_{rol}");
+        let mut request = maybe_auth_json_req(
+            "POST",
+            "/auth/register",
+            token,
+            json!({ "username": username, "actor_type": "human", "display_name": null, "accept_terms": true }),
+        );
+        let peer = std::net::SocketAddr::from(([192, 0, 2, host], 12345));
+        request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(peer));
         assert_status(
             &router,
-            maybe_auth_json_req(
-                "POST",
-                "/auth/register",
-                token,
-                json!({ "username": username, "actor_type": "human", "display_name": null, "accept_terms": true }),
-            ),
+            request,
             StatusCode::CREATED,
             &format!("POST /auth/register [{rol}]"),
         )

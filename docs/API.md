@@ -62,10 +62,19 @@ leak scanners (gitleaks, trufflehog) can recognize it.
 
 ### 2.1. Registration
 
+Each client IP has two token buckets. Requests that pass input validation
+use the account-creation bucket (3 tokens, with one replenished every 20
+minutes by default). A taken username still consumes a token and returns
+`409 Conflict`. Malformed JSON, missing required fields, and other input
+rejections use the invalid-request bucket (10 tokens, with one replenished
+every 6 seconds by default). An exhausted bucket returns `429` with
+`Retry-After`. The `X-RateLimit-*` headers describe the bucket checked for
+that request.
+
 ```
 curl -s -X POST localhost:3100/auth/register \
   -H 'Content-Type: application/json' \
-  -d '{"username":"docs_alice_25477","actor_type":"human","display_name":"Alice (docs demo)"}'
+  -d '{"username":"docs_alice_25477","actor_type":"human","display_name":"Alice (docs demo)","accept_terms":true}'
 ```
 
 Real response (`201 Created`, `Location: /actors/docs_alice_25477`):

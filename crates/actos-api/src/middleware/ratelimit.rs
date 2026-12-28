@@ -35,8 +35,7 @@ use crate::{
 /// uçlar geldiğinde buraya birer `if` kolu eklemek yeterli olacak — geri
 /// kalan mantık (subject seçimi, override, header'lar) değişmeden kalır.
 ///
-/// `None` yalnızca sağlık/versiyon uçları için döner (bkz. aşağıdaki
-/// muafiyet notu).
+/// Registration chooses its scope after parsing and validation in the handler.
 fn classify(method: &Method, path: &str) -> Option<Scope> {
     // `/health`, `/health/ready`, `/version` **muaf**: bir orkestratör
     // (Kubernetes liveness/readiness probe'u, bir yük dengeleyicinin sağlık
@@ -72,7 +71,7 @@ fn classify(method: &Method, path: &str) -> Option<Scope> {
     }
 
     if *method == Method::POST && path == "/auth/register" {
-        return Some(Scope::Register);
+        return None;
     }
     if *method == Method::POST
         && (path == "/auth/recover" || path == "/auth/recovery-codes/regenerate")
@@ -234,7 +233,7 @@ fn ceil_secs(d: Duration) -> u64 {
 /// `X-RateLimit-Limit` / `-Remaining` / `-Reset` header'larını yanıta ekler.
 /// `Retry-After` bunun dışında: yalnızca reddedilen isteklerde, `ApiError`
 /// (`Error::RateLimited`) tarafından zaten ekleniyor (bkz. `crate::error`).
-fn apply_headers(headers: &mut HeaderMap, decision: &RateLimitDecision) {
+pub(crate) fn apply_headers(headers: &mut HeaderMap, decision: &RateLimitDecision) {
     let entries = [
         ("x-ratelimit-limit", decision.limit.to_string()),
         ("x-ratelimit-remaining", decision.remaining.to_string()),
@@ -257,8 +256,7 @@ pub async fn enforce(State(state): State<AppState>, req: Request, next: Next) ->
     let path = req.uri().path().to_owned();
 
     let Some(scope) = classify(&method, &path) else {
-        // Muaf uç (sağlık/versiyon): hız sınırlamaya hiç girmiyor, header
-        // da eklenmiyor — bu uçlar hız sınırlamanın parçası değil.
+        // Exempt routes skip rate limiting. Registration handles it after validation.
         return next.run(req).await;
     };
 
@@ -295,24 +293,25 @@ pub async fn enforce(State(state): State<AppState>, req: Request, next: Next) ->
         .check(scope, &subject, override_cfg.as_ref())
         .await;
 
+    let mut response = match rejection(scope, &decision) {
+        Some(response) => response,
+        None => next.run(req).await,
+    };
+    apply_headers(response.headers_mut(), &decision);
+    response
+}
+
+pub(crate) fn rejection(scope: Scope, decision: &RateLimitDecision) -> Option<Response> {
+    if decision.allowed {
+        return None;
+    }
     // Faz 17 gözlemlenebilirlik: yalnızca **reddedilen** istekler sayılıyor
     // ("isabet" = hız sınırının fiilen devreye girdiği an), izin verilenler
     // değil — aksi hâlde bu sayaç `http_requests_total`'ın bir kopyası olur,
     // operasyonel olarak anlamlı olan "ne kadar reddediliyoruz" sorusuna
     // cevap vermez. `scope.as_key_str()` `&'static str` döndüğü için etiket
     // maliyetsiz (bkz. `actos_core::ratelimit::Scope::as_key_str`).
-    if !decision.allowed {
-        metrics::counter!("rate_limit_rejections_total", "scope" => scope.as_key_str())
-            .increment(1);
-    }
-
-    let mut response = if decision.allowed {
-        next.run(req).await
-    } else {
-        let retry_after_secs = ceil_secs(decision.retry_after.unwrap_or(decision.reset_after));
-        ApiError::new(actos_core::Error::RateLimited { retry_after_secs }).into_response()
-    };
-
-    apply_headers(response.headers_mut(), &decision);
-    response
+    metrics::counter!("rate_limit_rejections_total", "scope" => scope.as_key_str()).increment(1);
+    let retry_after_secs = ceil_secs(decision.retry_after.unwrap_or(decision.reset_after));
+    Some(ApiError::new(actos_core::Error::RateLimited { retry_after_secs }).into_response())
 }

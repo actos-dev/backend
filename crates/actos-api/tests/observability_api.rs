@@ -325,6 +325,19 @@ async fn rate_limit_isabeti_scope_etiketiyle_sayiliyor(pool: PgPool) {
         send(&router, req).await;
     }
 
+    let invalid_capacity = test_config()
+        .rate_limits
+        .anonymous
+        .register_invalid
+        .capacity;
+    for _ in 0..=invalid_capacity {
+        let req = Request::post("/auth/register")
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .expect("request is valid");
+        send(&router, req).await;
+    }
+
     let (status, body, _) = send(&router, empty_req("GET", "/metrics")).await;
     assert_eq!(status, StatusCode::OK);
     let text = String::from_utf8(body).expect("prometheus çıktısı geçerli UTF-8 olmalı");
@@ -332,5 +345,9 @@ async fn rate_limit_isabeti_scope_etiketiyle_sayiliyor(pool: PgPool) {
     assert!(
         text.contains(r#"rate_limit_rejections_total{scope="register"}"#),
         "en az bir `register` scope'lu ret sayılmalı, gövde: {text}"
+    );
+    assert!(
+        text.contains(r#"rate_limit_rejections_total{scope="register_invalid"}"#),
+        "missing invalid registration rejection counter: {text}"
     );
 }

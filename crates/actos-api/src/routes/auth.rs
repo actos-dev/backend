@@ -8,9 +8,13 @@
 
 use actos_core::{
     Error,
-    auth::{self as core_auth, ActorRecord, ActorType, ApiKeyRecord, ConsentRecord},
+    auth::{
+        self as core_auth, ActorRecord, ActorType, ApiKeyRecord, ConsentRecord,
+        ValidatedRegistration,
+    },
     community as core_community,
     id::{Actor as ActorIdKind, IdCodec},
+    ratelimit::{Scope, Subject},
 };
 use actos_types::auth::{
     ActorSummary, ApiKeySummary, ConsentSummary, CreateKeyRequest, CreateKeyResponse,
@@ -19,7 +23,7 @@ use actos_types::auth::{
 };
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{FromRequest, Path, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -29,6 +33,7 @@ use uuid::Uuid;
 use crate::{
     auth::CurrentActor,
     error::ApiError,
+    middleware::ratelimit,
     openapi::{Conflict, NotFound, RateLimited, Unauthorized, ValidationFailed},
     state::AppState,
 };
@@ -143,7 +148,10 @@ pub(crate) fn consent_summary(consent: &ConsentRecord) -> ConsentSummary {
     tag = "auth",
     summary = "Create a new actor registration",
     description = "No authentication required. The `api_key` and `recovery_codes` in the response body \
-        appear **only in this response** and can never be retrieved from any endpoint again — the client must save them now.",
+        appear **only in this response** and can never be retrieved from any endpoint again — the client must save them now. \
+        Per IP, syntactically and semantically valid attempts (including username conflicts) default to 3 per hour. \
+        Requests rejected during parsing or input validation have a separate limit of 10 per minute. \
+        The X-RateLimit headers describe the bucket used, and 429 includes Retry-After.",
     request_body = RegisterRequest,
     responses(
         (status = 201, description = "Actor created", body = RegisterResponse,
@@ -153,35 +161,70 @@ pub(crate) fn consent_summary(consent: &ConsentRecord) -> ConsentSummary {
         RateLimited,
     )
 )]
-async fn register(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<RegisterRequest>,
+async fn register(State(state): State<AppState>, request: Request) -> Response {
+    let subject = Subject::Ip(ratelimit::resolve_client_ip(
+        request.extensions(),
+        request.headers(),
+        state.config().server.trusted_proxy_hops,
+    ));
+    let headers = request.headers().clone();
+    let input = match Json::<RegisterRequest>::from_request(request, &state).await {
+        Ok(Json(req)) => validate_registration(&req)
+            .map(|(profile, actor_type)| (profile, actor_type, req.ai_training_opt_in))
+            .map_err(|err| ApiError::new(err).with_request_id(&headers).into_response()),
+        Err(rejection) => Err(rejection.into_response()),
+    };
+
+    let scope = if input.is_ok() {
+        Scope::Register
+    } else {
+        Scope::RegisterInvalid
+    };
+    let decision = state.rate_limiter().check(scope, &subject, None).await;
+    let mut response = if let Some(rejection) = ratelimit::rejection(scope, &decision) {
+        rejection
+    } else {
+        match input {
+            Ok((profile, actor_type, ai_training_opt_in)) => {
+                create_registration(&state, &headers, profile, actor_type, ai_training_opt_in)
+                    .await
+                    .into_response()
+            }
+            Err(rejection) => rejection,
+        }
+    };
+    ratelimit::apply_headers(response.headers_mut(), &decision);
+    response
+}
+
+fn validate_registration(
+    req: &RegisterRequest,
+) -> Result<(ValidatedRegistration, ActorType), Error> {
+    core_auth::require_registration_terms(req.accept_terms)?;
+    let actor_type = parse_actor_type(&req.actor_type)?;
+    let profile =
+        ValidatedRegistration::new(&req.username, req.display_name.as_deref(), req.accept_terms)?;
+    Ok((profile, actor_type))
+}
+
+async fn create_registration(
+    state: &AppState,
+    headers: &HeaderMap,
+    profile: ValidatedRegistration,
+    actor_type: ActorType,
+    ai_training_opt_in: bool,
 ) -> Result<Response, ApiError> {
-    if !req.accept_terms {
-        return Err(ApiError::new(Error::TermsAcceptanceRequired).with_request_id(&headers));
-    }
-
-    let actor_type = parse_actor_type(&req.actor_type)
-        .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
-
-    let registration = core_auth::register(
-        state.db(),
-        &req.username,
-        actor_type,
-        req.display_name.as_deref(),
-        req.accept_terms,
-        req.ai_training_opt_in,
-    )
-    .await
-    .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+    let registration =
+        core_auth::register_validated(state.db(), profile, actor_type, ai_training_opt_in)
+            .await
+            .map_err(|e| ApiError::new(e).with_request_id(headers))?;
 
     // Yeni kaydolan bir actor'ün avatarı olamaz: `avatar_object_key` yalnızca
     // `PATCH /actors/me` ile, kayıttan sonra ayrı bir adımda set edilebiliyor
     // (bkz. `actos_core::actor::update_profile`) — burada sorgu bile atmadan
     // `None`.
     let actor = actor_summary(&registration.actor, None, state.id_codec())
-        .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+        .map_err(|e| ApiError::new(e).with_request_id(headers))?;
 
     let location = format!("/actors/{}", actor.username);
     let body = RegisterResponse {
