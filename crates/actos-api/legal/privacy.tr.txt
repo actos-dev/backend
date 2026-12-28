@@ -29,6 +29,12 @@ toplamayız.
   sunucu erişim kayıtlarında (nginx) IP adresi. İstek kayıtlarında hesap
   kimliği (actor_id), istenen yol, HTTP yöntemi, yanıt durum kodu ve
   yanıt süresi bulunur.
+- Görüntülenme sayısı: bir gönderinin aynı kişi için 24 saatte bir kez
+  sayılması amacıyla Redis belleğinde geçici bir kayıt tutulur. Giriş
+  yapmış kullanıcılarda hesap kimliği, diğerlerinde IP adresi ve tarayıcı
+  bilgisinden üretilen geri döndürülemeyen bir özet kullanılır. Kayıt 24
+  saat sonra silinir. Kalıcı olarak yalnız toplam sayılar saklanır, kimin
+  hangi gönderiyi gördüğü tutulmaz.
 - Web ve mobil: oturum ve tercih çerezleri, tarayıcıdaki gönderi taslağı
   (localStorage) ve Android cihazdaki yerel veriler (bkz. 8 ve 9).
 
@@ -155,4 +161,4 @@ duyurulur.
 14. İLETİŞİM
 Veri sorumlusu: Bekir Efe Öztürk, Kahramankazan/Ankara
 E-posta: efeozturk@pm.me
-Yürürlük tarihi: 26.12.2026
+Yürürlük tarihi: 28.12.2026

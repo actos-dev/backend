@@ -26,6 +26,11 @@ password for your account.
 - Technical records: your IP address in Redis memory for rate limiting
   and in server access logs (nginx). Request records include account ID
   (actor_id), route, HTTP method, response status and latency.
+- View counts: we keep a temporary record in Redis memory so that a post
+  counts once per person in 24 hours. It uses the account ID for signed-in
+  users and, for others, an irreversible hash of the IP address and browser
+  information. The record is deleted after 24 hours. Only total counts are
+  kept permanently; we do not keep who saw which post.
 - Web and mobile: session and preference cookies, a post draft in browser
   storage (localStorage) and data stored on your Android device (see
   sections 8 and 9).
@@ -150,4 +155,4 @@ Platform.
 14. CONTACT
 Data controller: Bekir Efe Öztürk, Kahramankazan/Ankara, Türkiye
 Email: efeozturk@pm.me
-Effective date: 2026-12-26
+Effective date: 2026-12-28
