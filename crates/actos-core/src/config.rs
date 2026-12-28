@@ -376,6 +376,7 @@ pub struct ScopeLimits {
 #[derive(Clone, Copy, Debug)]
 pub struct AnonymousLimits {
     pub register: RateLimitConfig,
+    pub register_invalid: RateLimitConfig,
     pub recover: RateLimitConfig,
     pub read: RateLimitConfig,
     /// `GET /search`, kimliksiz (IP başına) — bkz. [`ScopeLimits::search`]
@@ -440,10 +441,13 @@ impl LimitTable {
                 // (defensive: in practice `classify` only maps these scopes
                 // to anonymous routes), it falls into the anonymous "other
                 // writes" bucket.
-                Scope::Register | Scope::Recover | Scope::Write => self.anonymous.write,
+                Scope::Register | Scope::RegisterInvalid | Scope::Recover | Scope::Write => {
+                    self.anonymous.write
+                }
             },
             Subject::Ip(_) => match scope {
                 Scope::Register => self.anonymous.register,
+                Scope::RegisterInvalid => self.anonymous.register_invalid,
                 Scope::Recover => self.anonymous.recover,
                 Scope::Read => self.anonymous.read,
                 Scope::Search => self.anonymous.search,
@@ -535,6 +539,12 @@ impl LimitTable {
                     3,
                     3600
                 ),
+                register_invalid: rl!(
+                    "RATE_LIMIT_REGISTER_INVALID_IP_CAPACITY",
+                    "RATE_LIMIT_REGISTER_INVALID_IP_WINDOW_SECS",
+                    10,
+                    60
+                ),
                 recover: rl!(
                     "RATE_LIMIT_RECOVER_IP_CAPACITY",
                     "RATE_LIMIT_RECOVER_IP_WINDOW_SECS",
@@ -596,6 +606,10 @@ impl LimitTable {
             ("RATE_LIMIT_VIEW_CAPACITY", self.actor.view),
             ("RATE_LIMIT_VIEW_IP_CAPACITY", self.anonymous.view),
             ("RATE_LIMIT_REGISTER_IP_CAPACITY", self.anonymous.register),
+            (
+                "RATE_LIMIT_REGISTER_INVALID_IP_CAPACITY",
+                self.anonymous.register_invalid,
+            ),
             ("RATE_LIMIT_RECOVER_IP_CAPACITY", self.anonymous.recover),
             ("RATE_LIMIT_READ_IP_CAPACITY", self.anonymous.read),
             ("RATE_LIMIT_SEARCH_IP_CAPACITY", self.anonymous.search),

@@ -283,16 +283,56 @@ pub async fn register(
     accept_terms: bool,
     ai_training_opt_in: bool,
 ) -> Result<Registration> {
-    if !accept_terms {
-        return Err(Error::TermsAcceptanceRequired);
-    }
+    let input = ValidatedRegistration::new(username, display_name, accept_terms)?;
+    register_validated(pool, input, actor_type, ai_training_opt_in).await
+}
 
-    let username =
-        text::validate_username(username).map_err(|e| Error::Validation(e.to_string()))?;
-    let display_name = display_name
-        .map(text::validate_display_name)
-        .transpose()
-        .map_err(|e| Error::Validation(e.to_string()))?;
+/// # Errors
+/// Returns [`Error::TermsAcceptanceRequired`] when terms were declined.
+pub fn require_registration_terms(accept_terms: bool) -> Result<()> {
+    if accept_terms {
+        Ok(())
+    } else {
+        Err(Error::TermsAcceptanceRequired)
+    }
+}
+
+/// Registration input that has passed the checks required before account creation.
+pub struct ValidatedRegistration {
+    username: String,
+    display_name: Option<String>,
+}
+
+impl ValidatedRegistration {
+    /// # Errors
+    /// Returns a validation error for invalid profile fields or unaccepted terms.
+    pub fn new(username: &str, display_name: Option<&str>, accept_terms: bool) -> Result<Self> {
+        require_registration_terms(accept_terms)?;
+        let username =
+            text::validate_username(username).map_err(|e| Error::Validation(e.to_string()))?;
+        let display_name = display_name
+            .map(text::validate_display_name)
+            .transpose()
+            .map_err(|e| Error::Validation(e.to_string()))?;
+        Ok(Self {
+            username,
+            display_name,
+        })
+    }
+}
+
+/// # Errors
+/// Returns an error if account creation fails, including a conflict for a taken username.
+pub async fn register_validated(
+    pool: &PgPool,
+    input: ValidatedRegistration,
+    actor_type: ActorType,
+    ai_training_opt_in: bool,
+) -> Result<Registration> {
+    let ValidatedRegistration {
+        username,
+        display_name,
+    } = input;
 
     // Sırlar DB işleminden önce üretilir: üretim saf CPU işi, transaction'ı
     // (ve dolayısıyla tuttuğu satır kilitlerini) gereksiz uzatmayalım.
