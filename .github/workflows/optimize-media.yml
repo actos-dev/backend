@@ -26,7 +26,10 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@v4
       - name: Çalıştır
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -49,6 +52,9 @@ jobs:
           echo "$KNOWN_HOSTS" > ~/.ssh/known_hosts
 
           if [ "$APPLY" = "true" ]; then
-            ssh -i ~/.ssh/id_ed25519 "$TARGET" /usr/local/bin/actos-backup.sh
+            # Betik depodan gider: sunucuda kurulu olması gerekmez. Ayrı dizin,
+            # betiğin eski yedekleri temizlemesi günlük yedeklere dokunmasın diye.
+            ssh -i ~/.ssh/id_ed25519 "$TARGET" \
+              "ACTOS_BACKUP_DIR=/var/backups/actos-optimize-media bash -s" < scripts/backup.sh
           fi
           ssh -i ~/.ssh/id_ed25519 "$TARGET" "docker exec actos_api actos-optimize-media $args"
