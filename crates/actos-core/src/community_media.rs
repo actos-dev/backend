@@ -35,20 +35,26 @@ impl Slot {
     }
 }
 
-/// Looks up a current media key using the same visibility used for community content.
+pub struct VisibleImage {
+    pub object_key: String,
+    pub is_public: bool,
+}
+
+/// Reads the current key and visibility in one snapshot, with the same access check as community content.
 ///
 /// # Errors
 /// Returns a database error or `NotFound` if the community or requested image is inaccessible.
-pub async fn visible_key(
+pub async fn visible_image(
     pool: &PgPool,
     name: &str,
     viewer_communities: &[i64],
     slot: Slot,
     version: Option<&str>,
-) -> Result<String> {
+) -> Result<VisibleImage> {
     let name = normalize_text(name);
-    let key = sqlx::query_scalar!(
-        r#"SELECT CASE WHEN $3 THEN icon_object_key ELSE banner_object_key END AS "object_key?"
+    let row = sqlx::query!(
+        r#"SELECT CASE WHEN $3 THEN icon_object_key ELSE banner_object_key END AS "object_key?",
+                  (visibility = 'public') AS "is_public!"
            FROM communities
            WHERE name = $1 AND closed_at IS NULL AND content_visible_to(id, $2)"#,
         name,
@@ -57,10 +63,16 @@ pub async fn visible_key(
     )
     .fetch_optional(pool)
     .await?
-    .flatten()
-    .filter(|key| version.is_none_or(|version| key == version));
+    .ok_or(crate::Error::NotFound("community image"))?;
 
-    key.ok_or(crate::Error::NotFound("community image"))
+    let object_key = row
+        .object_key
+        .filter(|key| version.is_none_or(|version| key == version))
+        .ok_or(crate::Error::NotFound("community image"))?;
+    Ok(VisibleImage {
+        object_key,
+        is_public: row.is_public,
+    })
 }
 
 /// Publishes a newly encoded image after checking edit access under the community row lock.

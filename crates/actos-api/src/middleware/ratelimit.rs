@@ -8,6 +8,7 @@
 //! işi o kararı HTTP'ye çevirmek: `X-RateLimit-*` header'larını **her**
 //! yanıta (izin verilen, reddedilen, hatta 401/404 gibi sonradan üretilen
 //! hatalara) eklemek, reddedildiyse `429 application/problem+json` döndürmek.
+//! Shared responses omit caller-specific quota headers.
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -27,6 +28,9 @@ use actos_core::ratelimit::{RateLimitConfig, RateLimitDecision, Scope, Subject, 
 use crate::{
     error::ApiError, middleware::client_ip, middleware::identity::ResolvedIdentity, state::AppState,
 };
+
+#[derive(Clone)]
+pub(crate) struct OmitRateLimitHeaders;
 
 /// İstenen `Scope`'u yol + metottan çıkarır.
 ///
@@ -136,6 +140,15 @@ fn classify(method: &Method, path: &str) -> Option<Scope> {
         return Some(Scope::Inbox);
     }
 
+    if matches!(*method, Method::GET | Method::HEAD)
+        && path
+            .strip_prefix("/communities/")
+            .and_then(|path| path.split_once('/'))
+            .is_some_and(|(name, slot)| !name.is_empty() && matches!(slot, "icon" | "banner"))
+    {
+        return Some(Scope::CommunityImage);
+    }
+
     // New scopes should be added here — they need to stay above these
     // lines because the generic GET/other split below catches everything.
     // `GET /posts/{id}` doesn't need a special mapping: it already falls
@@ -200,7 +213,13 @@ async fn actor_rate_limit_override(
 ) -> Option<RateLimitConfig> {
     if !matches!(
         scope,
-        Scope::Post | Scope::Comment | Scope::Vote | Scope::Read | Scope::Search | Scope::Inbox
+        Scope::Post
+            | Scope::Comment
+            | Scope::Vote
+            | Scope::Read
+            | Scope::Search
+            | Scope::Inbox
+            | Scope::CommunityImage
     ) {
         return None;
     }
@@ -297,7 +316,13 @@ pub async fn enforce(State(state): State<AppState>, req: Request, next: Next) ->
         Some(response) => response,
         None => next.run(req).await,
     };
-    apply_headers(response.headers_mut(), &decision);
+    if response
+        .extensions()
+        .get::<OmitRateLimitHeaders>()
+        .is_none()
+    {
+        apply_headers(response.headers_mut(), &decision);
+    }
     response
 }
 

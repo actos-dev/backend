@@ -2608,10 +2608,30 @@ async fn community_images_are_normalized_replaced_deleted_and_private(pool: PgPo
             .expect("image GET");
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "image/webp");
-        assert_eq!(
-            response.headers()[header::CACHE_CONTROL],
-            "private, no-store"
+        let public_policy = "public, max-age=86400, immutable, must-revalidate";
+        assert_eq!(response.headers()[header::CACHE_CONTROL], public_policy);
+        assert!(!response.headers().contains_key("x-ratelimit-remaining"));
+        let etag = response.headers()[header::ETAG].clone();
+        assert_eq!(etag, format!("\"{}\"", media_key(first)));
+
+        let mut conditional = empty_req("GET", first);
+        let validators = format!("\"nonmatching\", W/{}", etag.to_str().expect("ETag"));
+        conditional.headers_mut().insert(
+            header::IF_NONE_MATCH,
+            validators.parse().expect("validators"),
         );
+        let (status, body, headers) = send(&router, conditional).await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED);
+        assert!(body.is_null());
+        assert_eq!(headers[header::CACHE_CONTROL], public_policy);
+        assert_eq!(headers[header::ETAG], etag);
+        assert!(!headers.contains_key("x-ratelimit-remaining"));
+
+        let (status, _, headers) = send(&router, empty_req("GET", &uri)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+        assert!(!headers.contains_key(header::ETAG));
+
         let bytes = to_bytes(response.into_body(), 8 * 1024 * 1024)
             .await
             .expect("image bytes");
@@ -2623,10 +2643,12 @@ async fn community_images_are_normalized_replaced_deleted_and_private(pool: PgPo
         let second = body[&field].as_str().expect("replacement image URL");
         assert_ne!(first, second);
         assert!(storage.get_object(media_key(first)).await.is_err());
-        assert_eq!(
-            send(&router, empty_req("GET", first)).await.0,
-            StatusCode::NOT_FOUND
-        );
+        let mut stale = empty_req("GET", first);
+        stale.headers_mut().insert(header::IF_NONE_MATCH, etag);
+        let (status, _, headers) = send(&router, stale).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+        assert!(!headers.contains_key(header::ETAG));
         assert_eq!(
             send(&router, empty_req("GET", second)).await.0,
             StatusCode::OK
@@ -2677,11 +2699,17 @@ async fn community_images_are_normalized_replaced_deleted_and_private(pool: PgPo
     assert_eq!(edited["banner_url"], banner_url);
     assert_eq!(edited["rules"], rules);
 
-    for uri in ["/communities/media_club", icon_url, banner_url] {
-        assert_eq!(
-            send(&router, auth_req("GET", uri, &member)).await.0,
-            StatusCode::OK
+    for uri in [icon_url, banner_url] {
+        let mut request = auth_req("GET", uri, &member);
+        let etag = format!("\"{}\"", media_key(uri));
+        request.headers_mut().insert(
+            header::IF_NONE_MATCH,
+            etag.parse().expect("old public ETag"),
         );
+        let (status, _, headers) = send(&router, request).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+        assert!(!headers.contains_key(header::ETAG));
     }
     for token in [None, Some(stranger.as_str())] {
         let request = |uri| {
@@ -2691,7 +2719,9 @@ async fn community_images_are_normalized_replaced_deleted_and_private(pool: PgPo
             )
         };
         for uri in [icon_url, banner_url] {
-            assert_eq!(send(&router, request(uri)).await.0, StatusCode::NOT_FOUND);
+            let (status, _, headers) = send(&router, request(uri)).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
         }
         let (status, cover, _) = send(&router, request("/communities/media_club")).await;
         assert_eq!(status, StatusCode::OK);
@@ -2722,6 +2752,33 @@ async fn community_images_are_normalized_replaced_deleted_and_private(pool: PgPo
     for uri in [icon_url, banner_url] {
         assert!(storage.get_object(media_key(uri)).await.is_err());
     }
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn community_image_reads_share_their_own_bounded_quota(pool: PgPool) {
+    let mut config = test_config();
+    config.rate_limits.anonymous.read.capacity = 1;
+    config.rate_limits.anonymous.community_image.capacity = 2;
+    let (state, _) = build_state(pool, config, None);
+    let router = app::build(state);
+
+    for (method, path, remaining) in [
+        ("GET", "/communities/missing/icon", "1"),
+        ("HEAD", "/communities/missing/banner", "0"),
+    ] {
+        let (status, _, headers) = send(&router, empty_req(method, path)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(headers["x-ratelimit-limit"], "2");
+        assert_eq!(headers["x-ratelimit-remaining"], remaining);
+    }
+    let (status, _, headers) = send(&router, empty_req("GET", "/communities/missing/icon")).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(headers["x-ratelimit-limit"], "2");
+
+    let (status, _, headers) = send(&router, empty_req("GET", "/communities")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["x-ratelimit-limit"], "1");
+    assert_eq!(headers["x-ratelimit-remaining"], "0");
 }
 
 #[sqlx::test(migrator = "actos_core::db::MIGRATOR")]

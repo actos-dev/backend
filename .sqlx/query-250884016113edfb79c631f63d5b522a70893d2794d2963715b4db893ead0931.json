@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT CASE WHEN $3 THEN icon_object_key ELSE banner_object_key END AS \"object_key?\",\n                  (visibility = 'public') AS \"is_public!\"\n           FROM communities\n           WHERE name = $1 AND closed_at IS NULL AND content_visible_to(id, $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "object_key?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "is_public!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "citext",
+            "kind": "Simple"
+          }
+        },
+        "Int8Array",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "250884016113edfb79c631f63d5b522a70893d2794d2963715b4db893ead0931"
+}

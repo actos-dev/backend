@@ -209,6 +209,7 @@ fn cors() -> CorsLayer {
             HeaderName::from_static("x-ratelimit-remaining"),
             HeaderName::from_static("x-ratelimit-reset"),
             HeaderName::from_static("retry-after"),
+            axum::http::header::ETAG,
         ])
         .max_age(Duration::from_secs(86400))
 }

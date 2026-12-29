@@ -560,12 +560,18 @@ and sends back a `201` with `{ "icon_url": "…" }` or
 3:1 (up to 1500 × 500). Both are WebP. Delete returns `204`, including when
 the image is already absent.
 
-Fetch the returned URL to read the image. Resolve origin-relative URLs against the API origin.
-Public community images are
-available anonymously. For a private community, send the API key and the
-same visibility rules as community detail apply. A stale URL for a replaced
-or removed image returns `404`. Image responses disable caching so access
-can change when a community becomes private.
+Fetch the returned URL to read the image. Resolve origin-relative URLs against
+the API origin. A current versioned public image is available anonymously and
+can be cached for one day. It returns an `ETag`, and a matching
+`If-None-Match` returns `304` while the image is still current and public.
+When a public community becomes private, a cached public copy can remain
+fresh for the rest of that day. Private images require the API key and the
+same access as community detail. Private and unversioned image responses
+use `private, no-store`. A stale version returns `404` at the origin.
+
+Icon and banner reads share a dedicated rate limit. The default is 2,400
+requests per minute per signed-in actor and 600 per minute per anonymous IP.
+These requests use a separate budget from ordinary reads.
 
 Detail adds `online_count`, the number of distinct signed-in or anonymous viewers
 who opened the community in the last 15 minutes, including the current GET.

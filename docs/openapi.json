@@ -6359,7 +6359,7 @@
         ]
       },
       "get": {
-        "description": "A private community image requires authentication and access to that community.",
+        "description": "A private community image requires authentication and access to that community. A current versioned public image can be cached for one day and revalidated with its ETag.",
         "operationId": "get_banner",
         "parameters": [
           {
@@ -6379,6 +6379,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Validator from a versioned public image",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -6391,7 +6403,35 @@
                 }
               }
             },
-            "description": "Community banner image"
+            "description": "Community banner image",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Validator for a versioned public image",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Versioned public image matches If-None-Match",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -6805,7 +6845,7 @@
         ]
       },
       "get": {
-        "description": "A private community image requires authentication and access to that community.",
+        "description": "A private community image requires authentication and access to that community. A current versioned public image can be cached for one day and revalidated with its ETag.",
         "operationId": "get_icon",
         "parameters": [
           {
@@ -6825,6 +6865,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Validator from a versioned public image",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -6837,7 +6889,35 @@
                 }
               }
             },
-            "description": "Community icon image"
+            "description": "Community icon image",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Validator for a versioned public image",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Versioned public image matches If-None-Match",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
             "content": {
