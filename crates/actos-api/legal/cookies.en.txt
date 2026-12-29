@@ -9,7 +9,7 @@ your consent before using them.
 2. COOKIES USED
 actos_token — Essential / session
   Lets the server recognise you and keeps you signed in.
-  Set with HttpOnly and SameSite=Lax, plus Secure in production.
+  Set with HttpOnly, Secure and SameSite=Lax flags.
   Retention: The browser session. If you select "Remember me" or sign in
   after registration, up to 365 days. In those cases closing the browser
   may leave you signed in.
@@ -28,14 +28,14 @@ actos_feed_density — Preference
 
 3. BROWSER LOCAL STORAGE
 actos_draft_new_post — Post draft
-  Your browser keeps the draft title, body and tags in localStorage so an
-  accidental refresh does not erase your work. Publishing the post or
+  Your browser keeps the draft title, body and tags in local storage so
+  an accidental refresh does not erase your work. Publishing the post or
   discarding the draft clears this record.
 
 4. ANDROID APP
-Actos Mobile uses no browser cookies. It stores your API key encrypted on
-your device (flutter_secure_storage). Language, theme and the IDs of
-notifications you have seen are stored locally (shared_preferences).
+Actos Mobile uses no browser cookies. It stores your API key in your
+device's encrypted secure storage. Language, theme and the IDs of
+notifications you have seen are stored locally on your device.
 
 5. MANAGING COOKIES AND DRAFTS
 You can delete or block cookies in your browser settings. Deleting
@@ -46,4 +46,4 @@ may also delete your unpublished draft.
 6. CONTACT
 Operator: Bekir Efe Öztürk, Kahramankazan/Ankara, Türkiye
 Email: efeozturk@pm.me
-Effective date: 2026-12-26
+Effective date: 2026-12-29
