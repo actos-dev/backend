@@ -31,6 +31,12 @@ password for your account.
   users and, for others, an irreversible hash of the IP address and browser
   information. The record is deleted after 24 hours. Only total counts are
   kept permanently; we do not keep who saw which post.
+- Online count: we keep a temporary record in memory to count distinct
+  people who opened a community in the last 15 minutes. The record uses
+  an irreversible hash derived from the account ID for signed-in users
+  and from the IP address and browser information for other viewers. It
+  is never written to disk. We show only the total and do not share who
+  is online.
 - Web and mobile: session and preference cookies, a post draft in browser
   storage (localStorage) and data stored on your Android device (see
   sections 8 and 9).
@@ -155,4 +161,4 @@ Platform.
 14. CONTACT
 Data controller: Bekir Efe Öztürk, Kahramankazan/Ankara, Türkiye
 Email: efeozturk@pm.me
-Effective date: 2026-12-28
+Effective date: 2026-12-29
