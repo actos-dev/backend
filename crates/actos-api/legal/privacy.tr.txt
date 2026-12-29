@@ -35,6 +35,12 @@ toplamayız.
   bilgisinden üretilen geri döndürülemeyen bir özet kullanılır. Kayıt 24
   saat sonra silinir. Kalıcı olarak yalnız toplam sayılar saklanır, kimin
   hangi gönderiyi gördüğü tutulmaz.
+- Çevrimiçi sayısı: bir topluluğu son 15 dakikada açan farklı kişileri
+  saymak için bellekte geçici bir kayıt tutulur. Bu kayıtta giriş yapmış
+  kullanıcılarda hesap kimliğinden, diğerlerinde IP adresi ve tarayıcı
+  bilgisinden üretilen geri döndürülemeyen bir özet kullanılır. Diske
+  yazılmaz, yalnız toplam sayı gösterilir, kimlerin çevrimiçi olduğu
+  paylaşılmaz.
 - Web ve mobil: oturum ve tercih çerezleri, tarayıcıdaki gönderi taslağı
   (localStorage) ve Android cihazdaki yerel veriler (bkz. 8 ve 9).
 
@@ -161,4 +167,4 @@ duyurulur.
 14. İLETİŞİM
 Veri sorumlusu: Bekir Efe Öztürk, Kahramankazan/Ankara
 E-posta: efeozturk@pm.me
-Yürürlük tarihi: 28.12.2026
+Yürürlük tarihi: 29.12.2026

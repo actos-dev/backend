@@ -16,6 +16,8 @@ use sqlx::PgPool;
 #[derive(Clone)]
 pub struct AppState {
     inner: Arc<Inner>,
+    community_presence: Option<RedisPool>,
+    community_media_base_url: Arc<str>,
 }
 
 struct Inner {
@@ -59,6 +61,8 @@ impl AppState {
         idempotency: IdempotencyStore,
     ) -> Self {
         Self {
+            community_presence: None,
+            community_media_base_url: Arc::from(""),
             inner: Arc::new(Inner {
                 views: ViewCounter::new(
                     redis.clone(),
@@ -75,6 +79,27 @@ impl AppState {
                 idempotency: Arc::new(idempotency),
             }),
         }
+    }
+
+    #[must_use]
+    pub fn with_community_profile(
+        mut self,
+        community_presence: Option<RedisPool>,
+        media_base_url: &str,
+    ) -> Self {
+        self.community_presence = community_presence;
+        self.community_media_base_url = Arc::from(media_base_url.trim_end_matches('/'));
+        self
+    }
+
+    #[must_use]
+    pub fn community_presence(&self) -> Option<&RedisPool> {
+        self.community_presence.as_ref()
+    }
+
+    #[must_use]
+    pub fn community_media_base_url(&self) -> &str {
+        &self.community_media_base_url
     }
 
     #[must_use]

@@ -261,7 +261,7 @@ async fn update_profile(
     description = "Expects a `file` field in the multipart body. Replaces and deletes any previously \
         stored avatar.",
     security(("api_key" = [])),
-    request_body(content = inline(AvatarRequestBody), content_type = "multipart/form-data"),
+    request_body(content = inline(ImageUploadBody), content_type = "multipart/form-data"),
     responses(
         (status = 201, description = "Avatar stored, with its public URL", body = AvatarResponse),
         Unauthorized,
@@ -274,47 +274,11 @@ async fn upload_avatar(
     current: CurrentActor,
     State(state): State<AppState>,
     headers: HeaderMap,
-    mut multipart: Multipart,
+    multipart: Multipart,
 ) -> Result<(StatusCode, Json<AvatarResponse>), ApiError> {
     let max_bytes = state.config().server.max_upload_bytes;
 
-    let mut bytes: Option<Vec<u8>> = None;
-
-    while let Some(alan) = multipart.next_field().await.map_err(|e| {
-        ApiError::new(Error::Validation(format!("could not read multipart: {e}")))
-            .with_request_id(&headers)
-    })? {
-        // Yalnızca beklenen alan okunuyor, diğerleri sessizce atlanıyor
-        // (istemci kütüphaneleri sık sık fazladan alan gönderiyor) — aynı
-        // politika `crate::routes::posts::extract_content_payload`'da da.
-        if alan.name() != Some(AVATAR_FILE_FIELD) {
-            continue;
-        }
-
-        let veri = alan.bytes().await.map_err(|e| {
-            ApiError::new(Error::Validation(format!("could not read file: {e}")))
-                .with_request_id(&headers)
-        })?;
-
-        if veri.len() > max_bytes {
-            return Err(ApiError::new(Error::Validation(format!(
-                "file too large: {} bytes, limit {max_bytes} bytes",
-                veri.len()
-            )))
-            .with_request_id(&headers));
-        }
-
-        bytes = Some(veri.to_vec());
-        break;
-    }
-
-    let Some(bytes) = bytes else {
-        return Err(ApiError::new(Error::Validation(format!(
-            "multipart body is missing the \"{AVATAR_FILE_FIELD}\" field"
-        )))
-        .with_request_id(&headers));
-    };
-
+    let bytes = read_image_upload(multipart, max_bytes, &headers).await?;
     let object_key = core_avatar::set_avatar(
         state.db(),
         state.storage(),
@@ -331,19 +295,55 @@ async fn upload_avatar(
     Ok((StatusCode::CREATED, Json(AvatarResponse { avatar_url })))
 }
 
-/// The multipart field name `POST /actors/me/avatar` expects.
-const AVATAR_FILE_FIELD: &str = "file";
+pub(crate) async fn read_image_upload(
+    mut multipart: Multipart,
+    max_bytes: usize,
+    headers: &HeaderMap,
+) -> Result<axum::body::Bytes, ApiError> {
+    while let Some(alan) = multipart.next_field().await.map_err(|e| {
+        ApiError::new(Error::Validation(format!("could not read multipart: {e}")))
+            .with_request_id(headers)
+    })? {
+        // Yalnızca beklenen alan okunuyor, diğerleri sessizce atlanıyor
+        // (istemci kütüphaneleri sık sık fazladan alan gönderiyor) — aynı
+        // politika `crate::routes::posts::extract_content_payload`'da da.
+        if alan.name() != Some(IMAGE_FILE_FIELD) {
+            continue;
+        }
 
-/// A documentation-only schema for the `POST /actors/me/avatar` request
-/// body — same pattern as `crate::routes::posts::CreatePostMultipartBody`,
-/// see its doc for why this struct is never instantiated.
+        let veri = alan.bytes().await.map_err(|e| {
+            ApiError::new(Error::Validation(format!("could not read file: {e}")))
+                .with_request_id(headers)
+        })?;
+
+        if veri.len() > max_bytes {
+            return Err(ApiError::new(Error::Validation(format!(
+                "file too large: {} bytes, limit {max_bytes} bytes",
+                veri.len()
+            )))
+            .with_request_id(headers));
+        }
+
+        return Ok(veri);
+    }
+
+    Err(ApiError::new(Error::Validation(format!(
+        "multipart body is missing the \"{IMAGE_FILE_FIELD}\" field"
+    )))
+    .with_request_id(headers))
+}
+
+/// File field shared by profile image uploads.
+const IMAGE_FILE_FIELD: &str = "file";
+
+/// Multipart request schema for avatar and community image uploads.
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
-struct AvatarRequestBody {
-    /// The image file to use as the new avatar. Accepted formats: jpeg,
+pub(crate) struct ImageUploadBody {
+    /// The image file to upload. Accepted formats: jpeg,
     /// png, gif, webp (detected by magic bytes; the extension and
     /// `Content-Type` are not trusted).
-    #[schema(content_media_type = "application/octet-stream")]
+    #[schema(value_type = String, format = Binary)]
     file: Vec<u8>,
 }
 

@@ -35,8 +35,9 @@
 //! SQL'deki karşılaştırma operatörü (`>` yerine `<`) bu yüzden bu modülde
 //! açıkça yazılıyor.
 
+use actos_types::community::CommunityRule;
 use chrono::{DateTime, Utc};
-use sqlx::{PgConnection, PgPool, Postgres};
+use sqlx::{PgConnection, PgPool, Postgres, types::Json};
 
 use crate::{
     actor::{Page, paginate, split_new_cursor},
@@ -142,6 +143,9 @@ pub struct Community {
     pub id: i64,
     pub name: String,
     pub description: String,
+    pub icon_object_key: Option<String>,
+    pub banner_object_key: Option<String>,
+    pub rules: Vec<CommunityRule>,
     pub visibility: CommunityVisibility,
     pub owner: ActorRecord,
     pub owner_deleted: bool,
@@ -157,6 +161,9 @@ struct CommunityRow {
     id: i64,
     name: String,
     description: String,
+    icon_object_key: Option<String>,
+    banner_object_key: Option<String>,
+    rules: Json<Vec<CommunityRule>>,
     visibility: CommunityVisibility,
     owner_id: i64,
     owner_username: String,
@@ -177,6 +184,9 @@ impl From<CommunityRow> for Community {
             id: row.id,
             name: row.name,
             description: row.description,
+            icon_object_key: row.icon_object_key,
+            banner_object_key: row.banner_object_key,
+            rules: row.rules.0,
             visibility: row.visibility,
             owner: ActorRecord {
                 id: row.owner_id,
@@ -245,6 +255,40 @@ fn validate_description(raw: &str) -> Result<String> {
     }
 
     Ok(normalized)
+}
+
+fn validate_rules(rules: &[CommunityRule]) -> Result<Json<Vec<CommunityRule>>> {
+    if rules.len() > 10 {
+        return Err(Error::Validation(
+            "a community may have at most 10 rules".to_owned(),
+        ));
+    }
+
+    let rules = rules
+        .iter()
+        .map(|rule| {
+            let title = text::normalize_text(&rule.title);
+            if !(1..=100).contains(&title.chars().count()) || title.contains('\0') {
+                return Err(Error::Validation(
+                    "rule title must contain 1 to 100 valid characters".to_owned(),
+                ));
+            }
+
+            let description = rule.description.as_deref().map(text::normalize_text);
+            if description
+                .as_ref()
+                .is_some_and(|text| text.chars().count() > 500 || text.contains('\0'))
+            {
+                return Err(Error::Validation(
+                    "rule description must be valid text of at most 500 characters".to_owned(),
+                ));
+            }
+
+            Ok(CommunityRule { title, description })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    Ok(Json(rules))
 }
 
 // --- İç yardımcılar (transaction içinden çağrılabilir) -----------------
@@ -547,46 +591,109 @@ pub async fn update_community(
     name: &str,
     new_description: Option<&str>,
     new_visibility: Option<CommunityVisibility>,
+    new_rules: Option<&[CommunityRule]>,
 ) -> Result<Community> {
-    let lookup = lookup_community(pool, name).await?;
-
-    let is_owner = lookup.owner_actor_id == actor_id;
-    let can_edit = crate::authz::has_for(permissions, Permission::CommunityEdit, Some(lookup.id));
-
-    if !is_owner && !can_edit {
-        return Err(Error::Forbidden);
-    }
-
-    // `None` = alanı değiştirme (kısmi güncelleme): yalnızca görünürlüğü
-    // çevirmek isteyen bir istemci açıklamayı yeniden göndermek zorunda
-    // kalmasın — aksi hâlde araya giren bir düzenleme sessizce ezilirdi.
+    let mut tx = pool.begin().await?;
+    let community = lock_community_for_edit(&mut tx, actor_id, permissions, name).await?;
     let description = new_description.map(validate_description).transpose()?;
+    let rules = new_rules.map(validate_rules).transpose()?;
 
     if new_visibility == Some(CommunityVisibility::Public)
-        && lookup.visibility == CommunityVisibility::Private
+        && community.visibility == CommunityVisibility::Private
     {
         return Err(Error::Validation(
             "a private community cannot become public".to_owned(),
         ));
     }
 
-    // `None` = görünürlüğe dokunma; aynı değeri yazmak da etkisiz.
-    let visibility = new_visibility.unwrap_or(lookup.visibility);
-
     sqlx::query!(
         r#"
         UPDATE communities
-        SET description = COALESCE($2, description), visibility = $3, updated_at = now()
+        SET description = COALESCE($2, description), visibility = COALESCE($3, visibility),
+            rules = COALESCE($4, rules), updated_at = now()
         WHERE id = $1
         "#,
-        lookup.id,
+        community.id,
         description,
-        visibility as CommunityVisibility,
+        new_visibility as Option<CommunityVisibility>,
+        rules as Option<Json<Vec<CommunityRule>>>,
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
 
+    tx.commit().await?;
     get_community(pool, name).await
+}
+
+pub(crate) struct EditableCommunity {
+    pub id: i64,
+    pub name: String,
+    owner_actor_id: i64,
+    pub visibility: CommunityVisibility,
+    pub icon_object_key: Option<String>,
+    pub banner_object_key: Option<String>,
+}
+
+fn check_community_edit(
+    actor_id: i64,
+    permissions: &[Grant],
+    owner_id: i64,
+    id: i64,
+) -> Result<()> {
+    if actor_id == owner_id
+        || crate::authz::has_for(permissions, Permission::CommunityEdit, Some(id))
+    {
+        Ok(())
+    } else {
+        Err(Error::Forbidden)
+    }
+}
+
+/// Checks edit access before an upload body is read.
+///
+/// # Errors
+/// Returns `NotFound` for missing or closed communities, `Forbidden` for callers
+/// without edit access, or a database error.
+pub async fn require_community_edit(
+    pool: &PgPool,
+    actor_id: i64,
+    permissions: &[Grant],
+    name: &str,
+) -> Result<()> {
+    let community = lookup_community(pool, name).await?;
+    check_community_edit(
+        actor_id,
+        permissions,
+        community.owner_actor_id,
+        community.id,
+    )
+}
+
+pub(crate) async fn lock_community_for_edit(
+    tx: &mut PgConnection,
+    actor_id: i64,
+    permissions: &[Grant],
+    name: &str,
+) -> Result<EditableCommunity> {
+    let name = text::normalize_text(name);
+    let community = sqlx::query_as!(
+        EditableCommunity,
+        r#"SELECT id, name, owner_actor_id, visibility AS "visibility: CommunityVisibility",
+                  icon_object_key, banner_object_key
+           FROM communities WHERE name = $1 AND closed_at IS NULL FOR UPDATE"#,
+        name,
+    )
+    .fetch_optional(tx)
+    .await?
+    .ok_or(Error::NotFound("community"))?;
+
+    check_community_edit(
+        actor_id,
+        permissions,
+        community.owner_actor_id,
+        community.id,
+    )?;
+    Ok(community)
 }
 
 /// `POST /communities/{name}/join`: public topluluğa anında üyelik.
@@ -650,14 +757,7 @@ pub async fn leave_community(pool: &PgPool, actor_id: i64, name: &str) -> Result
     let mut tx = pool.begin().await?;
 
     if lookup.owner_actor_id == actor_id {
-        transfer_or_close_in_tx(
-            &mut tx,
-            actor_id,
-            lookup.id,
-            lookup.visibility,
-            lookup.successor_actor_id,
-        )
-        .await?;
+        transfer_or_close_in_tx(&mut tx, actor_id, lookup.id, lookup.successor_actor_id).await?;
     } else {
         sqlx::query!(
             r#"DELETE FROM community_members WHERE community_id = $1 AND actor_id = $2"#,
@@ -709,7 +809,7 @@ pub async fn close_community(
 
     let mut tx = pool.begin().await?;
 
-    apply_closure_in_tx(&mut tx, lookup.id, lookup.visibility).await?;
+    apply_closure_in_tx(&mut tx, lookup.id).await?;
 
     // Denetim izi hedefi topluluğun kendisi (`target_type = "community"`):
     // içerik silme/kick kayıtlarından ayırt edilebilsin diye.
@@ -788,9 +888,7 @@ pub async fn set_successor(
 pub async fn handle_owner_departure_in_tx(tx: &mut PgConnection, owner_id: i64) -> Result<()> {
     let owned = sqlx::query!(
         r#"
-        SELECT id,
-               visibility AS "visibility: CommunityVisibility",
-               successor_actor_id
+        SELECT id, successor_actor_id
         FROM communities
         WHERE owner_actor_id = $1 AND closed_at IS NULL
         ORDER BY id
@@ -805,7 +903,6 @@ pub async fn handle_owner_departure_in_tx(tx: &mut PgConnection, owner_id: i64) 
             &mut *tx,
             owner_id,
             community.id,
-            community.visibility,
             community.successor_actor_id,
         )
         .await?;
@@ -818,17 +915,18 @@ pub async fn handle_owner_departure_in_tx(tx: &mut PgConnection, owner_id: i64) 
 ///
 /// `close` ucu ile devralıcısız kapanış aynı davranışı paylaşsın diye tek
 /// yerde; çağıran transaction'ı yönetir.
-async fn apply_closure_in_tx(
-    tx: &mut PgConnection,
-    community_id: i64,
-    visibility: CommunityVisibility,
-) -> Result<()> {
-    sqlx::query!(
-        r#"UPDATE communities SET closed_at = now(), updated_at = now() WHERE id = $1"#,
+async fn apply_closure_in_tx(tx: &mut PgConnection, community_id: i64) -> Result<()> {
+    // Use the visibility at the instant of closure. An edit could have made the
+    // community private while this transaction waited for the community row.
+    let visibility = sqlx::query_scalar!(
+        r#"UPDATE communities SET closed_at = now(), updated_at = now()
+           WHERE id = $1 AND closed_at IS NULL
+           RETURNING visibility AS "visibility: CommunityVisibility""#,
         community_id,
     )
-    .execute(&mut *tx)
-    .await?;
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::NotFound("community"))?;
 
     match visibility {
         // Public: post ve yorumlar bağımsız kalır. Yazar, oy ve yorum
@@ -867,7 +965,6 @@ async fn transfer_or_close_in_tx(
     tx: &mut PgConnection,
     owner_id: i64,
     community_id: i64,
-    visibility: CommunityVisibility,
     designated_successor: Option<i64>,
 ) -> Result<()> {
     let successor =
@@ -924,7 +1021,7 @@ async fn transfer_or_close_in_tx(
             .await?;
         }
         None => {
-            apply_closure_in_tx(tx, community_id, visibility).await?;
+            apply_closure_in_tx(tx, community_id).await?;
 
             crate::moderation::log_action(
                 &mut *tx,
@@ -1097,6 +1194,9 @@ pub async fn get_community(pool: &PgPool, name: &str) -> Result<Community> {
             communities.id,
             communities.name,
             communities.description,
+            communities.icon_object_key,
+            communities.banner_object_key,
+            communities.rules AS "rules: Json<Vec<CommunityRule>>",
             communities.visibility AS "visibility: CommunityVisibility",
             communities.created_at,
             communities.updated_at,
@@ -1150,29 +1250,34 @@ pub async fn get_community_for_viewer(
     name: &str,
     viewer_communities: &[i64],
 ) -> Result<CommunityView> {
-    let mut community = get_community(pool, name).await?;
-
-    if community.visibility == CommunityVisibility::Private
-        && !viewer_communities.contains(&community.id)
-    {
-        community.member_count = 0;
-        community.post_count = 0;
-        return Ok(CommunityView::Cover(community));
-    }
-
-    Ok(CommunityView::Full(community))
+    Ok(CommunityView::for_viewer(
+        get_community(pool, name).await?,
+        viewer_communities,
+    ))
 }
 
-/// [`get_community_for_viewer`]'ın iki dalı.
-///
-/// [`Community`]'i ayrı bir kapak tipine kopyalamak yerine taşıyoruz: kapak
-/// yalnızca sayaçları sıfırlanmış bir topluluktur, DTO aynı kalır. Enum,
-/// handler'ın "özel mi, kapak mı" ayrımını açıkça yazmasını sağlıyor.
+/// The full community or a cover with its private fields removed.
 pub enum CommunityView {
-    /// İzleyici içeriyi görebiliyor (ya da topluluk public).
     Full(Community),
-    /// Private topluluk, izleyici göremiyor: sayaçlar sıfır.
     Cover(Community),
+}
+
+impl CommunityView {
+    #[must_use]
+    pub fn for_viewer(mut community: Community, viewer_communities: &[i64]) -> Self {
+        if community.visibility == CommunityVisibility::Private
+            && !viewer_communities.contains(&community.id)
+        {
+            community.member_count = 0;
+            community.post_count = 0;
+            community.icon_object_key = None;
+            community.banner_object_key = None;
+            community.rules.clear();
+            return Self::Cover(community);
+        }
+
+        Self::Full(community)
+    }
 }
 
 /// `GET /communities?cursor=&limit=`: keşif dizini — yalnızca public
@@ -1194,6 +1299,9 @@ pub async fn list_directory(
             communities.id,
             communities.name,
             communities.description,
+            communities.icon_object_key,
+            communities.banner_object_key,
+            communities.rules AS "rules: Json<Vec<CommunityRule>>",
             communities.visibility AS "visibility: CommunityVisibility",
             communities.created_at,
             communities.updated_at,

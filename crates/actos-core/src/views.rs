@@ -17,7 +17,7 @@
 //! Views are best effort: without Redis they are dropped, because counting
 //! without deduplication would be worse than not counting.
 
-use std::{collections::BTreeMap, net::IpAddr};
+use std::{collections::BTreeMap, net::IpAddr, time::Duration};
 
 use deadpool_redis::Pool;
 use hmac::{Hmac, KeyInit, Mac};
@@ -144,6 +144,54 @@ impl ViewCounter {
             redis,
             key_prefix: key_prefix.into(),
             secret: secret.as_bytes().to_vec(),
+        }
+    }
+
+    /// Records a community detail open and returns the current 15-minute count.
+    /// The caller supplies a separate, non-persistent Redis pool.
+    pub async fn community_online_count(
+        &self,
+        redis: &Pool,
+        community_id: i64,
+        viewer: &Viewer,
+    ) -> Option<i64> {
+        const WINDOW_MS: i64 = 15 * 60 * 1000;
+        const TOUCH: &str = r#"
+            local time = redis.call('TIME')
+            local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+            local window = tonumber(ARGV[2])
+            redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
+            redis.call('ZADD', KEYS[1], now, ARGV[1])
+            redis.call('PEXPIRE', KEYS[1], window)
+            return redis.call('ZCARD', KEYS[1])
+        "#;
+
+        let result = tokio::time::timeout(Duration::from_millis(100), async {
+            let viewer = self.viewer_key(viewer)?;
+            // Re-key even anonymous viewer hashes so community membership cannot
+            // be correlated with a post view or an open in a different community.
+            let mut mac = Hmac::<Sha256>::new_from_slice(&self.secret)?;
+            mac.update(format!("community-online-v1\0{community_id}\0{viewer}").as_bytes());
+            let member = hex::encode(mac.finalize().into_bytes());
+            let mut conn = redis.get().await?;
+            let count = redis::cmd("EVAL")
+                .arg(TOUCH)
+                .arg(1)
+                .arg(format!(
+                    "{}community-online:{community_id}",
+                    self.key_prefix
+                ))
+                .arg(member)
+                .arg(WINDOW_MS)
+                .query_async::<i64>(&mut conn)
+                .await?;
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(count)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(count)) => Some(count),
+            _ => None,
         }
     }
 

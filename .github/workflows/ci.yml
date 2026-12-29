@@ -73,7 +73,7 @@ jobs:
           # compose sürümü çıkmış bir konteyneri `--wait` başarısızlığı
           # sayıyor (çıkış kodu 0 olsa bile) — ilk CI koşusunda tam olarak bu
           # oldu. Yerel compose v5 kabul ediyor, runner'ınki etmiyor.
-          docker compose up -d --wait postgres redis minio
+          docker compose up -d --wait postgres redis presence minio
 
           # Bucket'ı kuran job ayrı çalıştırılıp çıkış kodu AÇIKÇA
           # doğrulanıyor: sessizce başarısız olursa testler anlaşılmaz bir

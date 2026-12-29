@@ -99,6 +99,8 @@ pub struct RateLimitConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scope {
     Read,
+    /// Community icon and banner reads have a separate budget for image-heavy directories.
+    CommunityImage,
     Post,
     Comment,
     Vote,
@@ -133,6 +135,7 @@ impl Scope {
     pub const fn as_key_str(self) -> &'static str {
         match self {
             Self::Read => "read",
+            Self::CommunityImage => "community_image",
             Self::Post => "post",
             Self::Comment => "comment",
             Self::Vote => "vote",
@@ -612,7 +615,8 @@ impl RateLimiter {
 /// (veritabanı satırı) çağıranın işi — bu modül veritabanını bilmiyor.
 ///
 /// Recognized keys: `posts_per_hour`, `comments_per_hour`, `votes_per_hour`,
-/// `reads_per_minute`, `searches_per_minute`, `inbox_per_minute`. The other
+/// `reads_per_minute`, `community_images_per_minute`, `searches_per_minute`,
+/// `inbox_per_minute` and `view_reports_per_minute`. The other
 /// scopes (`Register`, `Recover`, `Write`) have no per-actor override —
 /// they're already applied per unauthenticated IP.
 ///
@@ -627,6 +631,7 @@ pub fn config_from_json(value: &serde_json::Value, scope: Scope) -> Option<RateL
         Scope::Comment => ("comments_per_hour", Duration::from_secs(3600)),
         Scope::Vote => ("votes_per_hour", Duration::from_secs(3600)),
         Scope::Read => ("reads_per_minute", Duration::from_secs(60)),
+        Scope::CommunityImage => ("community_images_per_minute", Duration::from_secs(60)),
         Scope::Search => ("searches_per_minute", Duration::from_secs(60)),
         Scope::Inbox => ("inbox_per_minute", Duration::from_secs(60)),
         Scope::View => ("view_reports_per_minute", Duration::from_secs(60)),

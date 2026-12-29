@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            kaynak.id,\n            kaynak.title,\n            kaynak.deleted_at,\n            actors.id AS author_id,\n            actors.username AS author_username,\n            actors.actor_type AS \"author_actor_type: ActorType\",\n            actors.display_name AS author_display_name,\n            actors.bio AS author_bio,\n            actors.created_at AS author_created_at,\n            actors.deleted_at AS author_deleted_at,\n            topluluk.id AS \"community_id?\",\n            topluluk.name AS \"community_name?\",\n            topluluk.visibility AS \"community_visibility?: CommunityVisibility\"\n        FROM contents AS kaynak\n        JOIN actors ON actors.id = kaynak.actor_id\n        LEFT JOIN communities AS topluluk ON topluluk.id = kaynak.community_id\n        WHERE kaynak.id = ANY($1::bigint[])\n        ",
+  "query": "\n        SELECT\n            kaynak.id AS \"id!\",\n            kaynak.title,\n            kaynak.deleted_at,\n            actors.id AS \"author_id!\",\n            actors.username AS \"author_username!\",\n            actors.actor_type AS \"author_actor_type!: ActorType\",\n            actors.display_name AS author_display_name,\n            actors.bio AS author_bio,\n            actors.created_at AS \"author_created_at!\",\n            actors.deleted_at AS author_deleted_at,\n            topluluk.id AS \"community_id?\",\n            topluluk.name AS \"community_name?\",\n            topluluk.visibility AS \"community_visibility?: CommunityVisibility\"\n        FROM contents AS kaynak\n        JOIN actors ON actors.id = kaynak.actor_id\n        LEFT JOIN communities AS topluluk ON topluluk.id = kaynak.community_id\n        WHERE kaynak.id = ANY($1::bigint[])\n        ",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
+        "name": "id!",
         "type_info": "Int8",
         "origin": {
           "Table": {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "author_id",
+        "name": "author_id!",
         "type_info": "Int8",
         "origin": {
           "Table": {
@@ -49,7 +49,7 @@
       },
       {
         "ordinal": 4,
-        "name": "author_username",
+        "name": "author_username!",
         "type_info": {
           "Custom": {
             "name": "citext",
@@ -65,7 +65,7 @@
       },
       {
         "ordinal": 5,
-        "name": "author_actor_type: ActorType",
+        "name": "author_actor_type!: ActorType",
         "type_info": {
           "Custom": {
             "name": "actor_type",
@@ -108,7 +108,7 @@
       },
       {
         "ordinal": 8,
-        "name": "author_created_at",
+        "name": "author_created_at!",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
@@ -183,20 +183,20 @@
       ]
     },
     "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
       false,
-      true,
-      true,
       false,
-      false,
-      false,
-      true,
-      true,
-      false,
-      true,
-      true,
-      true,
-      true
+      false
     ]
   },
-  "hash": "535165e9a81006ecd19c729c595a9cc56c0ef12e44fbef4c62b8fde953287710"
+  "hash": "29d911cb3ff79ec9390f8b2e7f2d87fd27d4b3d197ce8789ef812a471466ccd9"
 }

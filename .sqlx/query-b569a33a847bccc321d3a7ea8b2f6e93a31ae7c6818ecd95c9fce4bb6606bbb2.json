@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE communities\n           SET icon_object_key = CASE WHEN $2 THEN $3 ELSE icon_object_key END,\n               banner_object_key = CASE WHEN $2 THEN banner_object_key ELSE $3 END,\n               updated_at = now()\n           WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b569a33a847bccc321d3a7ea8b2f6e93a31ae7c6818ecd95c9fce4bb6606bbb2"
+}

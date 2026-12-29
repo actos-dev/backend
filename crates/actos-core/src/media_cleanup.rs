@@ -51,8 +51,9 @@ fn is_not_found_error(msg: &str) -> bool {
 
 /// Purges avatars of soft-deleted actors and attachments belonging to
 /// soft-deleted contents or soft-deleted actors older than `retention_days`.
+/// Also retries eligible community profile media deletions.
 ///
-/// Returns the total number of purged records (avatars + attachments).
+/// Returns the total number of purged media records.
 ///
 /// # Errors
 /// Returns [`crate::Error::Database`] on PostgreSQL failure or
@@ -105,7 +106,7 @@ async fn purge_with_lock(
     retention_days: u32,
 ) -> Result<u64> {
     let days = i32::try_from(retention_days).unwrap_or(i32::MAX);
-    let mut purged: u64 = 0;
+    let mut purged = 0;
 
     let expired_avatars = sqlx::query_as!(
         ExpiredAvatarRow,
@@ -166,7 +167,7 @@ async fn purge_with_lock(
         purged += deleted.rows_affected();
     }
 
-    Ok(purged)
+    Ok(purged + crate::community_media::purge(conn, storage).await?)
 }
 
 #[cfg(test)]

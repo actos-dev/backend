@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Current version identifier for the published legal documents.
-pub const CURRENT_LEGAL_VERSION: &str = "2026-12-28";
+pub const CURRENT_LEGAL_VERSION: &str = "2026-12-29";
 
 /// Web and API URLs for a single legal document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

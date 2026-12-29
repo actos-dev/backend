@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Actos üretim yedeği: Postgres dump + MinIO bucket aynası (PLAN.md Faz 19).
+# Actos üretim yedeği: Postgres dump + MinIO bucket aynaları (PLAN.md Faz 19).
 #
 # Kurulum (sunucuda, root):
 #   install -m 755 backup.sh /usr/local/bin/actos-backup.sh
@@ -17,10 +17,10 @@ SAKLA_GUN=${ACTOS_BACKUP_KEEP_DAYS:-14}
 BUGUN=$(date +%F)
 DIZIN="$HEDEF/$BUGUN"
 
-# .env.prod'daki POSTGRES_* ve MINIO_* değerlerini kullan.
+# Varsayılan üretim ortamını kullan. Yerel tatbikatta ACTOS_BACKUP_ENV_FILE seçilebilir.
 set -a
 # shellcheck disable=SC1091
-. /opt/actos/.env.prod
+. "${ACTOS_BACKUP_ENV_FILE:-/opt/actos/.env.prod}"
 set +a
 
 mkdir -p "$DIZIN"
@@ -41,11 +41,24 @@ docker exec actos_postgres pg_dumpall -U "$POSTGRES_USER" --globals-only \
 # ayna diskteki gerçek durumu yansıtsın; tarihsel sürümler için tarih
 # damgalı dizinler (yukarıdaki $BUGUN) yeterli.
 # İmaj docker-compose.prod.yml ile aynı; minio/mc Docker Hub'dan kalktı.
-docker run --rm --network actos_network \
-    -v "$DIZIN:/yedek" \
-    -e MC_HOST_actos="http://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@minio:9000" \
-    ghcr.io/netvark/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727 \
-    mirror --overwrite --remove "actos/${MINIO_BUCKET}" "/yedek/minio"
+run_mc() {
+    docker run --rm --network actos_network \
+        -v "$DIZIN:/yedek" \
+        -e MC_HOST_actos="http://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@minio:9000" \
+        ghcr.io/netvark/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727 \
+        "$@"
+}
+
+run_mc mirror --overwrite --remove "actos/$MINIO_BUCKET" /yedek/minio
+
+# Başarısız bir listelemeyi "bucket henüz yok" sayma. Bu bucket 0037
+# dağıtımından önce yoktur, ama varsa yedeklemenin başarısı zorunludur.
+PROFIL_BUCKET="${MINIO_BUCKET}-community-profile"
+BUCKET_LISTESI=$(run_mc --no-color ls actos/)
+if awk -v bucket="$PROFIL_BUCKET/" '$NF == bucket { bulundu = 1 } END { exit !bulundu }' <<< "$BUCKET_LISTESI"; then
+    mkdir -p "$DIZIN/minio-community-profile"
+    run_mc mirror --overwrite --remove "actos/$PROFIL_BUCKET" /yedek/minio-community-profile
+fi
 
 # --- Doğrulama ------------------------------------------------------------
 # Boş bir dump sessizce yazılabiliyor (pg_dump hata verse bile yönlendirme

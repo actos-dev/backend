@@ -251,6 +251,17 @@ workflow'u onu istiyor); istersen oraya manuel onay kuralı ekle.
 
 CI ve üretim Compose dosyaları MinIO ile `mc` imajlarını [GHCR aynasındaki](https://github.com/netvark/minio-docker-build) içerik digest’lerine sabitler. İmaj güncellemelerinde iki Compose dosyasını birlikte güncelle.
 
+Topluluk profili için `minio_init` ayrıca `${MINIO_BUCKET}-community-profile`
+bucket'ını kurar ve anonim erişimi kapatır. API görselleri topluluk görünürlüğünü
+kontrol ederek sunar. `API_PUBLIC_BASE_URL` mutlak görsel adreslerinde kullanılır.
+`COMMUNITY_PRESENCE_REDIS_URL` ayrı, kalıcı kayıt tutmayan Redis hizmetine
+işaret eder. Bu bağlantı yoksa çevrimiçi sayısı `null` döner.
+
+0037 sonrası önceki API imajına dönülebilir. Şemayı ve özel bucket'ı yerinde
+bırakıp yalnızca API imajını geri alın. Eski migration job'ı gömülü listesinde
+0037'yi tanımaz, bu yüzden onun yerine güncel migration job'ını koruyun
+veya geri alınan API'yi `--no-deps` ile başlatın.
+
 Frontend deposunda aynı desen iki iş akışıyla uygulanır:
 
 - `frontend/.github/workflows/ci.yml` — `check` (lint, typecheck, test,
@@ -356,7 +367,14 @@ echo '23 3 * * * root /usr/local/bin/actos-backup.sh >> /var/log/actos-backup.lo
 
 `pg_dump -Fc` + `mc mirror`, `/var/backups/actos/<tarih>/` altında,
 14 gün saklanır. Script dump'ın boyutunu ve `pg_restore --list` ile
-okunabilirliğini doğrular.
+okunabilirliğini doğrular. Genel medya `minio/` dizininde saklanır. Topluluk
+profil bucket'ı mevcutsa aynı yedekte `minio-community-profile/` dizinine
+ayrı olarak aynalanır. Yerel tatbikatta `ACTOS_BACKUP_ENV_FILE` ile yerel
+ortam dosyası seçilebilir.
+
+Dağıtım iş akışı da migration'dan önce yalnız veritabanını
+`/var/backups/actos-deploy/` altına yedekler ve son 10 dosyayı saklar. Yedek
+alınamazsa dağıtım durur. Bu, günlük yedeğin yerini tutmaz.
 
 ### Yedekten dönüş tatbikatı
 
@@ -375,6 +393,23 @@ psql -d actos_tatbikat -c "
   SELECT 'actors' t, count(*) FROM actors
   UNION ALL SELECT 'contents', count(*) FROM contents
   UNION ALL SELECT 'votes',    count(*) FROM votes;"
+```
+
+Aynı tarihli yedekteki MinIO dosyalarını, `mc` için önceden tanımlanmış
+`tatbikat` takma adıyla yerel MinIO sunucusuna yükle. `MINIO_BUCKET`
+geri yükleme ortamındaki bucket adıdır. Özel profil bucket'ında anonim
+erişimi dosyaları yüklemeden önce kapat.
+
+```bash
+mc mb --ignore-existing "tatbikat/$MINIO_BUCKET"
+mc mirror --overwrite ./minio "tatbikat/$MINIO_BUCKET"
+
+if [ -d ./minio-community-profile ]; then
+  profil_bucket="${MINIO_BUCKET}-community-profile"
+  mc mb --ignore-existing "tatbikat/$profil_bucket"
+  mc anonymous set none "tatbikat/$profil_bucket"
+  mc mirror --overwrite ./minio-community-profile "tatbikat/$profil_bucket"
+fi
 ```
 
 ### Eski görselleri küçültme

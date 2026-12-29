@@ -45,6 +45,20 @@ pub struct UpdateCommunityRequest {
     /// `"public"` or `"private"`. Absent means "leave visibility alone".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<String>,
+    /// Replaces all rules in display order. Omit it to keep them, or send an empty array to clear them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(max_items = 10))]
+    pub rules: Option<Vec<CommunityRule>>,
+}
+
+/// One community rule.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CommunityRule {
+    #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 100))]
+    pub title: String,
+    #[cfg_attr(feature = "openapi", schema(max_length = 500))]
+    pub description: Option<String>,
 }
 
 /// Request body of `PUT /communities/{name}/successor`.
@@ -76,14 +90,47 @@ pub struct CommunitySummary {
     pub owner: ActorSummary,
     pub member_count: i64,
     pub post_count: i64,
-    /// Whether the requesting actor is a member. `false` for anonymous
-    /// requests, and `false` on directory listings (there is no actor to
-    /// ask about).
+    /// Whether the requesting actor is a member. False for anonymous requests.
     pub is_member: bool,
+    /// The community icon URL, or null if unset or hidden.
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub icon_url: Option<String>,
+    /// The community banner URL, or null if unset or hidden.
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub banner_url: Option<String>,
+    /// In display order. Empty when there are no rules or they are hidden.
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub rules: Vec<CommunityRule>,
     /// RFC 3339.
     pub created_at: String,
     /// RFC 3339.
     pub updated_at: String,
+}
+
+/// Response body of `GET /communities/{name}`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CommunityDetail {
+    #[serde(flatten)]
+    pub community: CommunitySummary,
+    /// Distinct viewers in the last 15 minutes. Null when unavailable or hidden.
+    #[cfg_attr(feature = "openapi", schema(required = true, minimum = 0))]
+    pub online_count: Option<i64>,
+}
+
+/// Response body of `POST /communities/{name}/icon`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CommunityIconResponse {
+    pub icon_url: String,
+}
+
+/// Response body of `POST /communities/{name}/banner`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CommunityBannerResponse {
+    pub banner_url: String,
 }
 
 /// Response body of `GET /communities`.

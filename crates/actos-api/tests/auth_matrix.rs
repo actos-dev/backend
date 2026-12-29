@@ -553,6 +553,12 @@ const MATRIX_OPERATIONS: &[(&str, &str)] = &[
     ("GET", "/communities"),
     ("GET", "/communities/{name}"),
     ("PATCH", "/communities/{name}"),
+    ("GET", "/communities/{name}/icon"),
+    ("POST", "/communities/{name}/icon"),
+    ("DELETE", "/communities/{name}/icon"),
+    ("GET", "/communities/{name}/banner"),
+    ("POST", "/communities/{name}/banner"),
+    ("DELETE", "/communities/{name}/banner"),
     ("POST", "/communities/{name}/join"),
     ("DELETE", "/communities/{name}/join"),
     ("GET", "/communities/{name}/members"),
@@ -2908,6 +2914,86 @@ async fn topluluk_uclarinin_yetki_matrisi(pool: PgPool) {
         "PATCH /communities/{name} [banli]",
     )
     .await;
+
+    assert_status(
+        &router,
+        auth_req("POST", "/communities/am_top_kulup/join", &normal_key),
+        StatusCode::NO_CONTENT,
+        "join for member media authorization",
+    )
+    .await;
+    for slot in ["icon", "banner"] {
+        let uri = format!("/communities/am_top_kulup/{slot}");
+        assert_code(
+            &router,
+            multipart_upload_req("POST", &uri, None, &tiny_png()),
+            StatusCode::UNAUTHORIZED,
+            "MISSING_CREDENTIALS",
+            &uri,
+        )
+        .await;
+        assert_code(
+            &router,
+            empty_req("DELETE", &uri),
+            StatusCode::UNAUTHORIZED,
+            "MISSING_CREDENTIALS",
+            &uri,
+        )
+        .await;
+        for token in [&normal_key, &mod_key] {
+            assert_code(
+                &router,
+                multipart_upload_req("POST", &uri, Some(token), &tiny_png()),
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                &uri,
+            )
+            .await;
+            assert_code(
+                &router,
+                auth_req("DELETE", &uri, token),
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                &uri,
+            )
+            .await;
+        }
+        assert_code(
+            &router,
+            multipart_upload_req("POST", &uri, Some(&banned_key), &tiny_png()),
+            StatusCode::FORBIDDEN,
+            "BANNED",
+            &uri,
+        )
+        .await;
+        assert_code(
+            &router,
+            auth_req("DELETE", &uri, &banned_key),
+            StatusCode::FORBIDDEN,
+            "BANNED",
+            &uri,
+        )
+        .await;
+
+        for token in [&owner_key, &admin_key] {
+            assert_status(
+                &router,
+                multipart_upload_req("POST", &uri, Some(token), &tiny_png()),
+                StatusCode::CREATED,
+                &uri,
+            )
+            .await;
+            assert_status(&router, empty_req("GET", &uri), StatusCode::OK, &uri).await;
+            assert_status(
+                &router,
+                auth_req("DELETE", &uri, token),
+                StatusCode::NO_CONTENT,
+                &uri,
+            )
+            .await;
+            assert_status(&router, empty_req("GET", &uri), StatusCode::NOT_FOUND, &uri).await;
+        }
+    }
 
     // --- POST /communities/{name}/join — idempotent, sahip zaten üye. ---
     assert_code(

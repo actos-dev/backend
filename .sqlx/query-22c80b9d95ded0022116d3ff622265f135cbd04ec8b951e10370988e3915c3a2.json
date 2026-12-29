@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO community_media_cleanup (object_key, eligible_at) VALUES ($1, now() + interval '1 hour')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "22c80b9d95ded0022116d3ff622265f135cbd04ec8b951e10370988e3915c3a2"
+}

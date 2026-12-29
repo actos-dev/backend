@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE communities SET closed_at = now(), updated_at = now()\n           WHERE id = $1 AND closed_at IS NULL\n           RETURNING visibility AS \"visibility: CommunityVisibility\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "visibility: CommunityVisibility",
+        "type_info": {
+          "Custom": {
+            "name": "community_visibility",
+            "kind": {
+              "Enum": [
+                "public",
+                "private"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "communities",
+            "name": "visibility"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f8b2c1210e27bb52eefe75f54fbb05ae59dbfd0488db0c406c2802e88c85e82d"
+}

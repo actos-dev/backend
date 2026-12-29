@@ -360,6 +360,7 @@ pub struct ScopeLimits {
     pub comment: RateLimitConfig,
     pub vote: RateLimitConfig,
     pub read: RateLimitConfig,
+    pub community_image: RateLimitConfig,
     /// `GET /search` için ayrı kova (bkz. `crate::ratelimit::Scope::Search`
     /// üzerindeki gerekçe — arama genel okumadan belirgin ölçüde daha
     /// pahalı).
@@ -379,6 +380,7 @@ pub struct AnonymousLimits {
     pub register_invalid: RateLimitConfig,
     pub recover: RateLimitConfig,
     pub read: RateLimitConfig,
+    pub community_image: RateLimitConfig,
     /// `GET /search`, kimliksiz (IP başına) — bkz. [`ScopeLimits::search`]
     /// üzerindeki aynı gerekçe.
     pub search: RateLimitConfig,
@@ -432,6 +434,7 @@ impl LimitTable {
                 Scope::Comment => self.actor.comment,
                 Scope::Vote => self.actor.vote,
                 Scope::Read => self.actor.read,
+                Scope::CommunityImage => self.actor.community_image,
                 Scope::Search => self.actor.search,
                 Scope::Inbox => self.actor.inbox,
                 Scope::View => self.actor.view,
@@ -450,6 +453,7 @@ impl LimitTable {
                 Scope::RegisterInvalid => self.anonymous.register_invalid,
                 Scope::Recover => self.anonymous.recover,
                 Scope::Read => self.anonymous.read,
+                Scope::CommunityImage => self.anonymous.community_image,
                 Scope::Search => self.anonymous.search,
                 Scope::Inbox => self.anonymous.inbox,
                 Scope::View => self.anonymous.view,
@@ -506,6 +510,12 @@ impl LimitTable {
                     1200,
                     60
                 ),
+                community_image: rl!(
+                    "RATE_LIMIT_COMMUNITY_IMAGE_CAPACITY",
+                    "RATE_LIMIT_COMMUNITY_IMAGE_WINDOW_SECS",
+                    2400,
+                    60
+                ),
                 // One twentieth of `read`: search carries a GIN scan plus
                 // `ts_rank` computation, making it noticeably more expensive
                 // than a plain `GET /posts/{id}` (see the rationale on
@@ -557,6 +567,12 @@ impl LimitTable {
                     120,
                     60
                 ),
+                community_image: rl!(
+                    "RATE_LIMIT_COMMUNITY_IMAGE_IP_CAPACITY",
+                    "RATE_LIMIT_COMMUNITY_IMAGE_IP_WINDOW_SECS",
+                    600,
+                    60
+                ),
                 search: rl!(
                     "RATE_LIMIT_SEARCH_IP_CAPACITY",
                     "RATE_LIMIT_SEARCH_IP_WINDOW_SECS",
@@ -601,6 +617,10 @@ impl LimitTable {
             ("RATE_LIMIT_COMMENT_CAPACITY", self.actor.comment),
             ("RATE_LIMIT_VOTE_CAPACITY", self.actor.vote),
             ("RATE_LIMIT_READ_CAPACITY", self.actor.read),
+            (
+                "RATE_LIMIT_COMMUNITY_IMAGE_CAPACITY",
+                self.actor.community_image,
+            ),
             ("RATE_LIMIT_SEARCH_CAPACITY", self.actor.search),
             ("RATE_LIMIT_INBOX_CAPACITY", self.actor.inbox),
             ("RATE_LIMIT_VIEW_CAPACITY", self.actor.view),
@@ -612,6 +632,10 @@ impl LimitTable {
             ),
             ("RATE_LIMIT_RECOVER_IP_CAPACITY", self.anonymous.recover),
             ("RATE_LIMIT_READ_IP_CAPACITY", self.anonymous.read),
+            (
+                "RATE_LIMIT_COMMUNITY_IMAGE_IP_CAPACITY",
+                self.anonymous.community_image,
+            ),
             ("RATE_LIMIT_SEARCH_IP_CAPACITY", self.anonymous.search),
             ("RATE_LIMIT_WRITE_IP_CAPACITY", self.anonymous.write),
             ("RATE_LIMIT_INBOX_IP_CAPACITY", self.anonymous.inbox),

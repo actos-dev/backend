@@ -532,8 +532,10 @@ interact. A post with no community is a normal, independent post — not a
 |---|---|---|
 | `GET` | `/communities` | Public community directory, newest first, with cursor pagination. `is_member` is personalized for authenticated viewers and false for anonymous requests. |
 | `POST` | `/communities` | Create one. Body `{name, description, visibility?}`; `visibility` is `"public"` (default) or `"private"`. The creator becomes owner and first member; an actor may own at most 3. |
-| `GET` | `/communities/{name}` | Read one. A private community you may not see inside returns a **cover**: the same name and description, `is_member=false` and both counts zero. |
-| `PATCH` | `/communities/{name}` | Owner or holder of `community.edit`. `description` and/or `visibility`; `public → private` is one-way. |
+| `GET` | `/communities/{name}` | Read the summary and `online_count`. An inaccessible private community returns a cover. |
+| `PATCH` | `/communities/{name}` | Owner or holder of `community.edit`. Update `description`, `visibility`, and/or `rules`. A public community can become private. |
+| `POST` / `DELETE` | `/communities/{name}/icon` | Replace or clear the icon. Same edit permission as PATCH. |
+| `POST` / `DELETE` | `/communities/{name}/banner` | Replace or clear the banner. Same edit permission as PATCH. |
 | `POST` | `/communities/{name}/join` | Join a public community. Instant and idempotent. |
 | `DELETE` | `/communities/{name}/join` | Leave. If the owner leaves, ownership passes to the designated successor, else to the longest-serving moderator; a community with neither is closed. |
 | `GET` | `/communities/{name}/members` | Member list, longest-serving first; cursor-paginated. |
@@ -543,8 +545,40 @@ interact. A post with no community is a normal, independent post — not a
 | `PUT` | `/communities/{name}/successor` | Owner only. Body `{username}`: who inherits the community when the owner leaves. |
 
 `CommunitySummary` carries `id` (`m_...`), `name`, `description`, `visibility`,
-`owner`, `member_count`, `post_count`, `is_member`, `created_at` and
-`updated_at`.
+`owner`, `member_count`, `post_count`, `is_member`, `created_at`, `updated_at`,
+`icon_url`, `banner_url`, and `rules`. Image URLs are null until set. Rules
+are an ordered array of objects with a `title` and nullable `description`.
+A PATCH replaces the full array when it supplies `rules`. Omit the field to
+keep it, or send `[]` to clear it. Up to 10 rules are allowed, with 1–100
+characters per title and up to 500 characters per description after the same
+text normalization used for the community description.
+
+Image uploads take a multipart `file` field and use the avatar format and
+upload limits. The server applies orientation, center crops, strips metadata,
+and sends back a `201` with `{ "icon_url": "…" }` or
+`{ "banner_url": "…" }`. Icons are square (up to 512 × 512) and banners are
+3:1 (up to 1500 × 500). Both are WebP. Delete returns `204`, including when
+the image is already absent.
+
+Fetch the returned URL to read the image. Resolve origin-relative URLs against
+the API origin. A current versioned public image is available anonymously and
+can be cached for one day. It returns an `ETag`, and a matching
+`If-None-Match` returns `304` while the image is still current and public.
+When a public community becomes private, a cached public copy can remain
+fresh for the rest of that day. Private images require the API key and the
+same access as community detail. Private and unversioned image responses
+use `private, no-store`. A stale version returns `404` at the origin.
+
+Icon and banner reads share a dedicated rate limit. The default is 2,400
+requests per minute per signed-in actor and 600 per minute per anonymous IP.
+These requests use a separate budget from ordinary reads.
+
+Detail adds `online_count`, the number of distinct signed-in or anonymous viewers
+who opened the community in the last 15 minutes, including the current GET.
+An unavailable presence service yields null. A private cover retains the
+name and description, returns zero member and post counts and
+`is_member=false`, and hides profile fields with null image URLs, empty
+rules, and a null online count. A cover GET does not count as a visit.
 
 ### 5.2. Private communities: invitations and applications
 
