@@ -146,6 +146,19 @@ fn decode_limits() -> Limits {
 /// değilse, [`MAX_PIXELS`]'i aşıyorsa ya da kod çözülemiyorsa
 /// [`Error::UnsupportedMedia`] veya [`Error::Validation`].
 pub fn process_image(bytes: &[u8], max_bytes: usize) -> Result<ProcessedImage> {
+    let (image, lossy) = decode_upload(bytes, max_bytes)?;
+    let normalized = kucult(&image, MAX_DIMENSION);
+    let thumbnail = kucult(&normalized, THUMBNAIL_DIMENSION);
+
+    Ok(ProcessedImage {
+        data: webp_kodla(&normalized, lossy)?,
+        thumbnail: webp_kodla(&thumbnail, lossy)?,
+        width: normalized.width(),
+        height: normalized.height(),
+    })
+}
+
+fn decode_upload(bytes: &[u8], max_bytes: usize) -> Result<(DynamicImage, bool)> {
     if bytes.is_empty() {
         return Err(Error::Validation("file is empty".to_owned()));
     }
@@ -189,18 +202,29 @@ pub fn process_image(bytes: &[u8], max_bytes: usize) -> Result<ProcessedImage> {
         _ => false,
     };
 
-    let normalize = kucult(&gorsel, MAX_DIMENSION);
-    let onizleme = kucult(&normalize, THUMBNAIL_DIMENSION);
+    Ok((gorsel, kayipli))
+}
 
-    let width = normalize.width();
-    let height = normalize.height();
-
-    Ok(ProcessedImage {
-        data: webp_kodla(&normalize, kayipli)?,
-        thumbnail: webp_kodla(&onizleme, kayipli)?,
-        width,
-        height,
+pub(crate) async fn process_community_image(
+    bytes: &[u8],
+    max_bytes: usize,
+    aspect_width: u32,
+    max_height: u32,
+) -> Result<Vec<u8>> {
+    run_bounded(&PROCESSING_SLOTS, || {
+        let bytes = bytes.to_vec();
+        move || {
+            let (image, lossy) = decode_upload(&bytes, max_bytes)?;
+            // Crop after orientation. Avoid enlarging images except for inputs
+            // too narrow to produce even one row at the requested aspect ratio.
+            let height = (image.width() / aspect_width)
+                .min(image.height())
+                .clamp(1, max_height);
+            let cropped = image.resize_to_fill(height * aspect_width, height, FilterType::Lanczos3);
+            webp_kodla(&cropped, lossy)
+        }
     })
+    .await?
 }
 
 /// [`process_image`]'ı async iş parçacıklarının dışında, sınırlı sayıda

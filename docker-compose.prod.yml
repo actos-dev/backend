@@ -52,6 +52,22 @@ services:
       retries: 5
     networks: [actos_network]
 
+  presence:
+    image: redis:8-alpine
+    container_name: actos_presence
+    restart: unless-stopped
+    # A Redis image declares /data as a volume; keep it in memory even if
+    # someone manually requests a snapshot.
+    tmpfs:
+      - /data
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks: [actos_network]
+
   minio:
     image: ghcr.io/netvark/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
     container_name: actos_minio
@@ -89,6 +105,8 @@ services:
       mc alias set actos http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD} &&
       mc mb --ignore-existing actos/$${MINIO_BUCKET} &&
       mc anonymous set download actos/$${MINIO_BUCKET} &&
+      mc mb --ignore-existing actos/$${MINIO_BUCKET}-community-profile &&
+      mc anonymous set none actos/$${MINIO_BUCKET}-community-profile &&
       echo 'minio bucket hazir'
       "
     environment:
@@ -125,6 +143,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      presence:
+        condition: service_started
       minio:
         condition: service_healthy
       migrate:
@@ -139,6 +159,8 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       DATABASE_MAX_CONNECTIONS: ${DATABASE_MAX_CONNECTIONS:-20}
       REDIS_URL: redis://redis:6379
+      COMMUNITY_PRESENCE_REDIS_URL: redis://presence:6379
+      API_PUBLIC_BASE_URL: ${API_PUBLIC_BASE_URL:-https://api.actos.com.tr}
       # Servis adı (`minio`), konteyner adı (`actos_minio`) DEĞİL: alt
       # çizgi geçerli bir hostname karakteri değil ve S3 istemcisi böyle bir
       # uca bağlanmayı reddediyor ("nesne depolama erişilemiyor: service

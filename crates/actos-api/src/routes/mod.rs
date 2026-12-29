@@ -178,7 +178,7 @@ pub fn router(max_upload_bytes: usize) -> Router<AppState> {
         .merge(actors::router(max_upload_bytes))
         .merge(posts::router())
         .merge(comments::router())
-        .merge(communities::router())
+        .merge(communities::router(max_upload_bytes))
         .merge(tags::router())
         .merge(search::router())
         .merge(interactions::router())

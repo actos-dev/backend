@@ -63,6 +63,16 @@ impl Storage {
         &self.bucket
     }
 
+    /// Community media is served through the API so visibility changes can revoke access.
+    #[must_use]
+    pub fn community_profile(&self) -> Self {
+        Self {
+            client: self.client.clone(),
+            bucket: format!("{}-community-profile", self.bucket),
+            public_base_url: String::new(),
+        }
+    }
+
     /// Bir nesne anahtarının herkese açık URL'i.
     #[must_use]
     pub fn public_url(&self, object_key: &str) -> String {

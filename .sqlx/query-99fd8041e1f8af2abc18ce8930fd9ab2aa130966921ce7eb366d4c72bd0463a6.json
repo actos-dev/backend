@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            communities.id,\n            communities.name,\n            communities.description,\n            communities.visibility AS \"visibility: CommunityVisibility\",\n            communities.created_at,\n            communities.updated_at,\n            actors.id AS owner_id,\n            actors.username AS owner_username,\n            actors.actor_type AS \"owner_actor_type: ActorType\",\n            actors.display_name AS owner_display_name,\n            actors.bio AS owner_bio,\n            actors.created_at AS owner_created_at,\n            actors.deleted_at AS owner_deleted_at,\n            (\n                SELECT count(*) FROM community_members\n                WHERE community_members.community_id = communities.id\n            ) AS \"member_count!\",\n            (\n                SELECT count(*) FROM contents\n                WHERE contents.community_id = communities.id\n                  AND contents.content_type = 'post'::content_type\n                  AND contents.deleted_at IS NULL\n            ) AS \"post_count!\"\n        FROM communities\n        JOIN actors ON actors.id = communities.owner_actor_id\n        WHERE communities.name = $1 AND communities.closed_at IS NULL\n        ",
+  "query": "\n        SELECT\n            communities.id,\n            communities.name,\n            communities.description,\n            communities.icon_object_key,\n            communities.banner_object_key,\n            communities.rules AS \"rules: Json<Vec<CommunityRule>>\",\n            communities.visibility AS \"visibility: CommunityVisibility\",\n            communities.created_at,\n            communities.updated_at,\n            actors.id AS owner_id,\n            actors.username AS owner_username,\n            actors.actor_type AS \"owner_actor_type: ActorType\",\n            actors.display_name AS owner_display_name,\n            actors.bio AS owner_bio,\n            actors.created_at AS owner_created_at,\n            actors.deleted_at AS owner_deleted_at,\n            (\n                SELECT count(*) FROM community_members\n                WHERE community_members.community_id = communities.id\n            ) AS \"member_count!\",\n            (\n                SELECT count(*) FROM contents\n                WHERE contents.community_id = communities.id\n                  AND contents.content_type = 'post'::content_type\n                  AND contents.deleted_at IS NULL\n            ) AS \"post_count!\"\n        FROM communities\n        JOIN actors ON actors.id = communities.owner_actor_id\n        WHERE communities.name = $1 AND communities.closed_at IS NULL\n        ",
   "describe": {
     "columns": [
       {
@@ -43,6 +43,39 @@
       },
       {
         "ordinal": 3,
+        "name": "icon_object_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "communities",
+            "name": "icon_object_key"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "banner_object_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "communities",
+            "name": "banner_object_key"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "rules: Json<Vec<CommunityRule>>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "communities",
+            "name": "rules"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "visibility: CommunityVisibility",
         "type_info": {
           "Custom": {
@@ -63,7 +96,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 7,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -74,7 +107,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 8,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -85,7 +118,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 9,
         "name": "owner_id",
         "type_info": "Int8",
         "origin": {
@@ -96,7 +129,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 10,
         "name": "owner_username",
         "type_info": {
           "Custom": {
@@ -112,7 +145,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 11,
         "name": "owner_actor_type: ActorType",
         "type_info": {
           "Custom": {
@@ -133,7 +166,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 12,
         "name": "owner_display_name",
         "type_info": "Text",
         "origin": {
@@ -144,7 +177,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 13,
         "name": "owner_bio",
         "type_info": "Text",
         "origin": {
@@ -155,7 +188,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 14,
         "name": "owner_created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -166,7 +199,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 15,
         "name": "owner_deleted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -177,13 +210,13 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 16,
         "name": "member_count!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 14,
+        "ordinal": 17,
         "name": "post_count!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -203,6 +236,9 @@
       false,
       false,
       false,
+      true,
+      true,
+      false,
       false,
       false,
       false,
@@ -217,5 +253,5 @@
       null
     ]
   },
-  "hash": "20183ac34b6618441469e68ea84fb27ab80069529f5522af2c36bec09b311d6d"
+  "hash": "99fd8041e1f8af2abc18ce8930fd9ab2aa130966921ce7eb366d4c72bd0463a6"
 }

@@ -456,6 +456,55 @@
         ],
         "type": "object"
       },
+      "CommunityBannerResponse": {
+        "description": "Response body of `POST /communities/{name}/banner`.",
+        "properties": {
+          "banner_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "banner_url"
+        ],
+        "type": "object"
+      },
+      "CommunityDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CommunitySummary"
+          },
+          {
+            "properties": {
+              "online_count": {
+                "description": "Distinct viewers in the last 15 minutes. Null when unavailable or hidden.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "online_count"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Response body of `GET /communities/{name}`."
+      },
+      "CommunityIconResponse": {
+        "description": "Response body of `POST /communities/{name}/icon`.",
+        "properties": {
+          "icon_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "icon_url"
+        ],
+        "type": "object"
+      },
       "CommunityListResponse": {
         "description": "Response body of `GET /communities`.",
         "properties": {
@@ -534,9 +583,37 @@
         ],
         "type": "object"
       },
+      "CommunityRule": {
+        "description": "One community rule.",
+        "properties": {
+          "description": {
+            "maxLength": 500,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
       "CommunitySummary": {
         "description": "The outward-facing summary of a community.",
         "properties": {
+          "banner_url": {
+            "description": "The community banner URL, or null if unset or hidden.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "description": "RFC 3339.",
             "type": "string"
@@ -545,12 +622,19 @@
             "description": "Markdown. The server does not render it; clients decide how to show\nit (COMMUNITY_PLAN.md §11).",
             "type": "string"
           },
+          "icon_url": {
+            "description": "The community icon URL, or null if unset or hidden.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "The encoded external id (`m_...`).",
             "type": "string"
           },
           "is_member": {
-            "description": "Whether the requesting actor is a member. `false` for anonymous\nrequests, and `false` on directory listings (there is no actor to\nask about).",
+            "description": "Whether the requesting actor is a member. False for anonymous requests.",
             "type": "boolean"
           },
           "member_count": {
@@ -567,6 +651,13 @@
           "post_count": {
             "format": "int64",
             "type": "integer"
+          },
+          "rules": {
+            "description": "In display order. Empty when there are no rules or they are hidden.",
+            "items": {
+              "$ref": "#/components/schemas/CommunityRule"
+            },
+            "type": "array"
           },
           "updated_at": {
             "description": "RFC 3339.",
@@ -586,6 +677,9 @@
           "member_count",
           "post_count",
           "is_member",
+          "icon_url",
+          "banner_url",
+          "rules",
           "created_at",
           "updated_at"
         ],
@@ -1844,6 +1938,17 @@
               "null"
             ]
           },
+          "rules": {
+            "description": "Replaces all rules in display order. Omit it to keep them, or send an empty array to clear them.",
+            "items": {
+              "$ref": "#/components/schemas/CommunityRule"
+            },
+            "maxItems": 10,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "visibility": {
             "description": "`\"public\"` or `\"private\"`. Absent means \"leave visibility alone\".",
             "type": [
@@ -2503,17 +2608,12 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "description": "A documentation-only schema for the `POST /actors/me/avatar` request\nbody — same pattern as `crate::routes::posts::CreatePostMultipartBody`,\nsee its doc for why this struct is never instantiated.",
+                "description": "Multipart request schema for avatar and community image uploads.",
                 "properties": {
                   "file": {
-                    "contentMediaType": "application/octet-stream",
-                    "description": "The image file to use as the new avatar. Accepted formats: jpeg,\npng, gif, webp (detected by magic bytes; the extension and\n`Content-Type` are not trusted).",
-                    "items": {
-                      "format": "int32",
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "type": "array"
+                    "description": "The image file to upload. Accepted formats: jpeg,\npng, gif, webp (detected by magic bytes; the extension and\n`Content-Type` are not trusted).",
+                    "format": "binary",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -5447,7 +5547,7 @@
     },
     "/communities/{name}": {
       "get": {
-        "description": "If an `Authorization` header is present, `is_member` reflects the requesting actor; anonymous requests get `false`. A private community a viewer may not see inside returns a cover: the same name and description, with `member_count = 0`, `post_count = 0` and `is_member = false`.",
+        "description": "If an `Authorization` header is present, `is_member` reflects the requesting actor; anonymous requests get `false`. A private community a viewer may not see inside returns a cover: the same name and description, with `member_count = 0`, `post_count = 0` and `is_member = false`. Icon, banner, rules and online count are hidden on the cover. The online count is the number of distinct viewers in the last 15 minutes, including this GET. It is null if it is unavailable or hidden.",
         "operationId": "get_community",
         "parameters": [
           {
@@ -5465,11 +5565,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CommunitySummary"
+                  "$ref": "#/components/schemas/CommunityDetail"
                 }
               }
             },
-            "description": "Community summary (or cover)"
+            "description": "Community detail (or cover)"
           },
           "404": {
             "content": {
@@ -5528,7 +5628,7 @@
         ]
       },
       "patch": {
-        "description": "Callable by the owner or a holder of `community.edit` for this community. `visibility` is optional and one-way: a public community may become private, never the reverse.",
+        "description": "Callable by the owner or a holder of `community.edit` for this community. `visibility` is optional and one-way: a public community may become private, never the reverse. Send `rules` to replace the whole list. An empty list clears it.",
         "operationId": "update_community",
         "parameters": [
           {
@@ -6158,6 +6258,351 @@
         ]
       }
     },
+    "/communities/{name}/banner": {
+      "delete": {
+        "description": "Requires the same permission as editing the community. Succeeds if it is already absent.",
+        "operationId": "delete_banner",
+        "parameters": [
+          {
+            "description": "Community name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Community banner cleared"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No credentials were presented, or the API key is invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authenticated, but not authorized for this action"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "retry-after": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-limit": {
+                "description": "Requests allowed per window for this scope",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-reset": {
+                "description": "Seconds until the window resets",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Delete a community banner",
+        "tags": [
+          "communities"
+        ]
+      },
+      "get": {
+        "description": "A private community image requires authentication and access to that community.",
+        "operationId": "get_banner",
+        "parameters": [
+          {
+            "description": "Community name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Image version from the community URL",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Community banner image"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "retry-after": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-limit": {
+                "description": "Requests allowed per window for this scope",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-reset": {
+                "description": "Seconds until the window resets",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Read a community banner image",
+        "tags": [
+          "communities"
+        ]
+      },
+      "post": {
+        "description": "Requires the same permission as editing the community. The file is cropped to a 3:1 WebP (up to 1500 × 500).",
+        "operationId": "upload_banner",
+        "parameters": [
+          {
+            "description": "Community name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "description": "Multipart request schema for avatar and community image uploads.",
+                "properties": {
+                  "file": {
+                    "description": "The image file to upload. Accepted formats: jpeg,\npng, gif, webp (detected by magic bytes; the extension and\n`Content-Type` are not trusted).",
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunityBannerResponse"
+                }
+              }
+            },
+            "description": "New community banner URL"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed validation"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No credentials were presented, or the API key is invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authenticated, but not authorized for this action"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Uploaded file was rejected (type, size, or content validation)"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "retry-after": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-limit": {
+                "description": "Requests allowed per window for this scope",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-reset": {
+                "description": "Seconds until the window resets",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Upload or replace a community banner",
+        "tags": [
+          "communities"
+        ]
+      }
+    },
     "/communities/{name}/close": {
       "post": {
         "description": "Requires `community.close` scoped to this community. A public community's posts become independent; a private community's posts are deleted. Closing an already closed community returns `404`.",
@@ -6254,6 +6699,351 @@
           }
         ],
         "summary": "Close a community",
+        "tags": [
+          "communities"
+        ]
+      }
+    },
+    "/communities/{name}/icon": {
+      "delete": {
+        "description": "Requires the same permission as editing the community. Succeeds if it is already absent.",
+        "operationId": "delete_icon",
+        "parameters": [
+          {
+            "description": "Community name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Community icon cleared"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No credentials were presented, or the API key is invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authenticated, but not authorized for this action"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "retry-after": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-limit": {
+                "description": "Requests allowed per window for this scope",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-reset": {
+                "description": "Seconds until the window resets",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Delete a community icon",
+        "tags": [
+          "communities"
+        ]
+      },
+      "get": {
+        "description": "A private community image requires authentication and access to that community.",
+        "operationId": "get_icon",
+        "parameters": [
+          {
+            "description": "Community name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Image version from the community URL",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Community icon image"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "retry-after": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-limit": {
+                "description": "Requests allowed per window for this scope",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-reset": {
+                "description": "Seconds until the window resets",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Read a community icon image",
+        "tags": [
+          "communities"
+        ]
+      },
+      "post": {
+        "description": "Requires the same permission as editing the community. The file is cropped to a square WebP (up to 512 × 512).",
+        "operationId": "upload_icon",
+        "parameters": [
+          {
+            "description": "Community name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "description": "Multipart request schema for avatar and community image uploads.",
+                "properties": {
+                  "file": {
+                    "description": "The image file to upload. Accepted formats: jpeg,\npng, gif, webp (detected by magic bytes; the extension and\n`Content-Type` are not trusted).",
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunityIconResponse"
+                }
+              }
+            },
+            "description": "New community icon URL"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed validation"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No credentials were presented, or the API key is invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authenticated, but not authorized for this action"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Uploaded file was rejected (type, size, or content validation)"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "retry-after": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-limit": {
+                "description": "Requests allowed per window for this scope",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-reset": {
+                "description": "Seconds until the window resets",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Upload or replace a community icon",
         "tags": [
           "communities"
         ]

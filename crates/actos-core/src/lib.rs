@@ -12,6 +12,7 @@ pub mod avatar;
 pub mod cache;
 pub mod comment;
 pub mod community;
+pub mod community_media;
 pub mod config;
 pub mod content;
 pub mod cursor;

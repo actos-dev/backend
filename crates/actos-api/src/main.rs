@@ -56,6 +56,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let moderation_job_interval = config.server.moderation_job_interval;
     let media_purge_interval = config.server.media_purge_interval;
     let media_purge_retention_days = config.server.media_purge_retention_days;
+    // Presence is optional; do not ping it or block API startup on it.
+    let presence = std::env::var("COMMUNITY_PRESENCE_REDIS_URL")
+        .ok()
+        .and_then(|url| {
+            deadpool_redis::Config::from_url(url)
+                .create_pool(Some(deadpool_redis::Runtime::Tokio1))
+                .map_err(|_| tracing::warn!("could not configure community presence Redis"))
+                .ok()
+        });
+    let media_base_url = std::env::var("API_PUBLIC_BASE_URL").unwrap_or_default();
     let state = state::AppState::new(
         config,
         db,
@@ -65,7 +75,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         cursor_codec,
         rate_limiter,
         idempotency,
-    );
+    )
+    .with_community_profile(presence, &media_base_url);
 
     // Periodic maintenance jobs. Each one takes its own advisory lock
     // internally, so even if multiple instances are running, work only

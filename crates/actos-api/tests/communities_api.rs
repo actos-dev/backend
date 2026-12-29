@@ -4,6 +4,8 @@
 //! entegrasyon test binary'si olduğu için (Rust her `tests/*.rs` dosyasını
 //! bağımsız derler) paylaşılan bir modül olmadan tekrar tanımlanıyor.
 
+use std::io::Cursor;
+
 use actos_api::{app, state::AppState};
 use actos_core::{
     Config, Storage,
@@ -23,6 +25,8 @@ use axum::{
     body::{Body, to_bytes},
     http::{HeaderMap, Request, StatusCode, header},
 };
+use deadpool_redis::redis;
+use image::{ImageFormat, Rgb, RgbImage};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
@@ -74,7 +78,16 @@ fn test_config() -> Config {
 
 #[allow(clippy::expect_used)]
 fn build_router(pool: PgPool) -> Router {
-    let config = test_config();
+    let (state, _) = build_state(pool, test_config(), None);
+    app::build(state)
+}
+
+#[allow(clippy::expect_used)]
+fn build_state(
+    pool: PgPool,
+    config: Config,
+    presence: Option<deadpool_redis::Pool>,
+) -> (AppState, String) {
     let id_codec = IdCodec::new(&config.security.id_obfuscation_key).expect("geçerli anahtar");
     let cursor_codec = CursorCodec::new(&config.security.cursor_signing_key);
     let redis = deadpool_redis::Config::from_url(config.redis.url.clone())
@@ -84,7 +97,7 @@ fn build_router(pool: PgPool) -> Router {
     let test_prefix = format!("test:{}:", uuid::Uuid::new_v4());
     let rate_limiter =
         RateLimiter::with_prefix(redis.clone(), config.rate_limits, test_prefix.clone());
-    let idempotency = IdempotencyStore::with_prefix(redis.clone(), test_prefix);
+    let idempotency = IdempotencyStore::with_prefix(redis.clone(), test_prefix.clone());
 
     let state = AppState::new(
         config,
@@ -95,8 +108,9 @@ fn build_router(pool: PgPool) -> Router {
         cursor_codec,
         rate_limiter,
         idempotency,
-    );
-    app::build(state)
+    )
+    .with_community_profile(presence, "");
+    (state, test_prefix)
 }
 
 #[allow(clippy::expect_used)]
@@ -2490,4 +2504,455 @@ async fn banli_actor_davet_edilemez_basvuru_yapamaz_ve_kabul_edemez(pool: PgPool
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["code"], "BANNED", "{body}");
+}
+
+fn media_test_config() -> Config {
+    fn var(name: &str, default: &str) -> String {
+        std::env::var(name).unwrap_or_else(|_| default.to_owned())
+    }
+
+    let mut config = test_config();
+    config.storage = StorageConfig {
+        endpoint: var("S3_ENDPOINT", "http://127.0.0.1:3103"),
+        region: var("S3_REGION", "us-east-1"),
+        bucket: var("MINIO_BUCKET", "actos-media"),
+        access_key: var("S3_ACCESS_KEY", "actos_minio"),
+        secret_key: var("S3_SECRET_KEY", "actos_minio_dev_password"),
+        public_base_url: var("S3_PUBLIC_BASE_URL", "http://127.0.0.1:3103/actos-media"),
+    };
+    config
+}
+
+#[allow(clippy::expect_used)]
+fn image_upload(uri: &str, token: &str, bytes: &[u8]) -> Request<Body> {
+    const BOUNDARY: &str = "--CommunityImageBoundary";
+    let mut body = format!(
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"image.png\"\r\n\r\n"
+    ).into_bytes();
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+
+    Request::post(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .body(Body::from(body))
+        .expect("multipart request")
+}
+
+#[allow(clippy::expect_used)]
+fn profile_png() -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    RgbImage::from_pixel(1800, 600, Rgb([80, 90, 100]))
+        .write_to(&mut bytes, ImageFormat::Png)
+        .expect("encode PNG");
+    bytes.into_inner()
+}
+
+#[allow(clippy::expect_used)]
+fn media_key(url: &str) -> &str {
+    url.split_once("?v=").expect("versioned media URL").1
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+#[allow(clippy::expect_used, clippy::too_many_lines)]
+async fn community_images_are_normalized_replaced_deleted_and_private(pool: PgPool) {
+    let (state, _) = build_state(pool.clone(), media_test_config(), None);
+    let storage = state.storage().community_profile();
+    let router = app::build(state);
+    let (_, owner) = seed_actor(&pool, "media_owner").await;
+    let (_, member) = seed_actor(&pool, "media_member").await;
+    let (_, stranger) = seed_actor(&pool, "media_stranger").await;
+    let (_, created, _) = create_community(&router, &owner, "media_club", "Description").await;
+    assert!(created["icon_url"].is_null());
+    assert!(created["banner_url"].is_null());
+    assert_eq!(created["rules"], json!([]));
+    assert!(created.get("online_count").is_none());
+    assert_eq!(
+        send(
+            &router,
+            auth_req("POST", "/communities/media_club/join", &member)
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+
+    let png = profile_png();
+    for (slot, width, height) in [("icon", 512, 512), ("banner", 1500, 500)] {
+        let uri = format!("/communities/media_club/{slot}");
+        let field = format!("{slot}_url");
+
+        for denied in [&member, &stranger] {
+            let (status, body, _) = send(&router, image_upload(&uri, denied, &png)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        }
+        for (bytes, expected) in [
+            (b"plain text".as_slice(), StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            (b"".as_slice(), StatusCode::BAD_REQUEST),
+            (&vec![0; 8 * 1024 * 1024 + 1], StatusCode::BAD_REQUEST),
+        ] {
+            let (status, body, _) = send(&router, image_upload(&uri, &owner, bytes)).await;
+            assert_eq!(status, expected, "{body}");
+        }
+
+        let (status, body, _) = send(&router, image_upload(&uri, &owner, &png)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let first = body[&field].as_str().expect("image URL");
+        let response = router
+            .clone()
+            .oneshot(empty_req("GET", first))
+            .await
+            .expect("image GET");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/webp");
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        let bytes = to_bytes(response.into_body(), 8 * 1024 * 1024)
+            .await
+            .expect("image bytes");
+        let image = image::load_from_memory_with_format(&bytes, ImageFormat::WebP).expect("WebP");
+        assert_eq!((image.width(), image.height()), (width, height));
+
+        let (status, body, _) = send(&router, image_upload(&uri, &owner, &png)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let second = body[&field].as_str().expect("replacement image URL");
+        assert_ne!(first, second);
+        assert!(storage.get_object(media_key(first)).await.is_err());
+        assert_eq!(
+            send(&router, empty_req("GET", first)).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            send(&router, empty_req("GET", second)).await.0,
+            StatusCode::OK
+        );
+
+        let (_, directory, _) = send(&router, empty_req("GET", "/communities")).await;
+        assert_eq!(directory["communities"][0][&field], second);
+        for _ in 0..2 {
+            assert_eq!(
+                send(&router, auth_req("DELETE", &uri, &owner)).await.0,
+                StatusCode::NO_CONTENT
+            );
+        }
+        assert!(storage.get_object(media_key(second)).await.is_err());
+        assert_eq!(
+            send(&router, empty_req("GET", second)).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    let icon = send(
+        &router,
+        image_upload("/communities/media_club/icon", &owner, &png),
+    )
+    .await
+    .1;
+    let banner = send(
+        &router,
+        image_upload("/communities/media_club/banner", &owner, &png),
+    )
+    .await
+    .1;
+    let icon_url = icon["icon_url"].as_str().expect("icon URL");
+    let banner_url = banner["banner_url"].as_str().expect("banner URL");
+    let rules = json!([{"title":"Members only", "description":null}]);
+    let (status, edited, _) = send(
+        &router,
+        auth_json_req(
+            "PATCH",
+            "/communities/media_club",
+            &owner,
+            json!({"visibility":"private", "rules": rules}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["icon_url"], icon_url);
+    assert_eq!(edited["banner_url"], banner_url);
+    assert_eq!(edited["rules"], rules);
+
+    for uri in ["/communities/media_club", icon_url, banner_url] {
+        assert_eq!(
+            send(&router, auth_req("GET", uri, &member)).await.0,
+            StatusCode::OK
+        );
+    }
+    for token in [None, Some(stranger.as_str())] {
+        let request = |uri| {
+            token.map_or_else(
+                || empty_req("GET", uri),
+                |token| auth_req("GET", uri, token),
+            )
+        };
+        for uri in [icon_url, banner_url] {
+            assert_eq!(send(&router, request(uri)).await.0, StatusCode::NOT_FOUND);
+        }
+        let (status, cover, _) = send(&router, request("/communities/media_club")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cover["description"], "Description");
+        assert_eq!(cover["icon_url"], Value::Null);
+        assert_eq!(cover["banner_url"], Value::Null);
+        assert_eq!(cover["online_count"], Value::Null);
+        assert_eq!(cover["rules"], json!([]));
+    }
+
+    let config = media_test_config().storage;
+
+    assert_eq!(
+        send(
+            &router,
+            auth_req("POST", "/communities/media_club/close", &owner)
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        actos_core::media_cleanup::purge_deleted_media(&pool, &Storage::new(&config), 30)
+            .await
+            .expect("purge closed profile"),
+        2
+    );
+    for uri in [icon_url, banner_url] {
+        assert!(storage.get_object(media_key(uri)).await.is_err());
+    }
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn community_rules_replace_clear_and_validate(pool: PgPool) {
+    let router = build_router(pool.clone());
+    let (_, owner) = seed_actor(&pool, "rules_owner").await;
+    let (_, stranger) = seed_actor(&pool, "rules_stranger").await;
+    create_community(&router, &owner, "rules_club", "Description").await;
+    let patch = |token, value| auth_json_req("PATCH", "/communities/rules_club", token, value);
+    let initial =
+        json!([{"title":"  Cafe\u{301}  ", "description":"  First\r\nline "}, {"title":"Second"}]);
+    let (status, _, _) = send(&router, patch(&stranger, json!({"rules":initial}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, updated, _) = send(&router, patch(&owner, json!({"rules":initial}))).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let normalized = json!([{"title":"Café", "description":"First\nline"},
+        {"title":"Second", "description":null}]);
+    assert_eq!(updated["rules"], normalized);
+
+    for bad in [
+        json!(vec![json!({"title":"Rule"}); 11]),
+        json!([{"title":"\u{200b} "}]),
+        json!([{"title":"é".repeat(101)}]),
+        json!([{"title":"Good", "description":"é".repeat(501)}]),
+        json!([{"title":"Bad\0title"}]),
+    ] {
+        let (status, body, _) = send(&router, patch(&owner, json!({"rules":bad}))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let (_, retained, _) = send(&router, patch(&owner, json!({"description":"Changed"}))).await;
+    assert_eq!(retained["rules"], normalized);
+    let (_, directory, _) = send(&router, empty_req("GET", "/communities")).await;
+    assert_eq!(directory["communities"][0]["rules"], normalized);
+
+    let at_limits = json!(vec![
+        json!({"title":"é".repeat(100), "description":"è".repeat(500)});
+        10
+    ]);
+    let (status, updated, _) = send(&router, patch(&owner, json!({"rules":at_limits}))).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["rules"], at_limits);
+    let (status, cleared, _) = send(&router, patch(&owner, json!({"rules":[]}))).await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["rules"], json!([]));
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+#[allow(clippy::expect_used)]
+async fn community_online_count_is_distinct_expires_and_degrades(pool: PgPool) {
+    let presence_url = std::env::var("COMMUNITY_PRESENCE_REDIS_URL")
+        .unwrap_or_else(|_| "redis://127.0.0.1:3105".to_owned());
+    let redis_pool = |url| {
+        deadpool_redis::Config::from_url(url)
+            .create_pool(Some(deadpool_redis::Runtime::Tokio1))
+            .expect("presence pool")
+    };
+    let presence = redis_pool(presence_url.as_str());
+    let mut conn = presence.get().await.expect("presence Redis");
+    let (state, prefix) = build_state(pool.clone(), test_config(), Some(presence));
+    let router = app::build(state);
+    let (actor_id, owner) = seed_actor(&pool, "presence_owner").await;
+    let (_, stranger) = seed_actor(&pool, "presence_stranger").await;
+    let uri = "/communities/presence_club";
+    create_community(&router, &owner, "presence_club", "Description").await;
+    let id = core_community::resolve_id_by_name(&pool, "presence_club")
+        .await
+        .expect("community id");
+    let key = format!("{prefix}community-online:{id}");
+
+    for (token, user_agent, count) in [
+        (Some(owner.as_str()), "viewer 1", 1),
+        (Some(owner.as_str()), "viewer 2", 1),
+        (None, "viewer 1", 2),
+        (None, "viewer 1", 2),
+        (None, "viewer 2", 3),
+        (Some(stranger.as_str()), "viewer 1", 4),
+    ] {
+        let mut req = token.map_or_else(
+            || empty_req("GET", uri),
+            |token| auth_req("GET", uri, token),
+        );
+        req.headers_mut()
+            .insert(header::USER_AGENT, user_agent.parse().expect("user agent"));
+        let (status, detail, _) = send(&router, req).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["online_count"], count, "{detail}");
+    }
+
+    let members: Vec<String> = redis::cmd("ZRANGE")
+        .arg(&key)
+        .arg(0)
+        .arg(-1)
+        .query_async(&mut conn)
+        .await
+        .expect("stored viewers");
+    assert_eq!(members.len(), 4);
+    assert!(
+        members
+            .iter()
+            .all(|member| member.len() == 64 && member.bytes().all(|b| b.is_ascii_hexdigit()))
+    );
+    assert!(!members.contains(&format!("a{actor_id}")));
+    let ttl: i64 = redis::cmd("PTTL")
+        .arg(&key)
+        .query_async(&mut conn)
+        .await
+        .expect("key TTL");
+    assert!((890_000..=900_000).contains(&ttl), "{ttl}");
+
+    // Age the Redis scores without making the test wait 15 minutes.
+    for member in members {
+        redis::cmd("ZADD")
+            .arg(&key)
+            .arg(0)
+            .arg(member)
+            .exec_async(&mut conn)
+            .await
+            .expect("age viewer");
+    }
+    assert_eq!(
+        send(&router, auth_req("GET", uri, &owner)).await.1["online_count"],
+        1
+    );
+    assert_eq!(
+        send(
+            &router,
+            auth_json_req("PATCH", uri, &owner, json!({"visibility":"private"}))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(&router, empty_req("GET", uri)).await.1["online_count"],
+        Value::Null
+    );
+    assert_eq!(
+        send(&router, auth_req("GET", uri, &owner)).await.1["online_count"],
+        1
+    );
+
+    let (state, _) = build_state(pool, test_config(), Some(redis_pool("redis://127.0.0.1:1")));
+    let offline_router = app::build(state);
+    let (status, detail, _) = send(&offline_router, auth_req("GET", uri, &owner)).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail.get("online_count"), Some(&Value::Null));
+
+    redis::cmd("DEL")
+        .arg(key)
+        .exec_async(&mut conn)
+        .await
+        .expect("clean presence key");
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+#[allow(clippy::expect_used)]
+async fn account_deletion_purges_closed_media_and_preserves_inherited_media(pool: PgPool) {
+    let (state, _) = build_state(pool.clone(), media_test_config(), None);
+    let storage = state.storage().clone();
+    let profile_storage = storage.community_profile();
+    let router = app::build(state);
+    let (_, owner, recovery) = seed_actor_with_recovery(&pool, "asset_owner").await;
+    let (_, heir) = seed_actor(&pool, "asset_heir").await;
+    let paths = ["/communities/asset_closed", "/communities/asset_inherited"];
+    let png = profile_png();
+    let mut urls = Vec::new();
+    for (path, name) in paths.into_iter().zip(["asset_closed", "asset_inherited"]) {
+        create_community(&router, &owner, name, "Description").await;
+        let (status, body, _) =
+            send(&router, image_upload(&format!("{path}/icon"), &owner, &png)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        urls.push(body["icon_url"].as_str().expect("image URL").to_owned());
+    }
+    assert_eq!(
+        send(
+            &router,
+            auth_json_req(
+                "PUT",
+                "/communities/asset_inherited/successor",
+                &owner,
+                json!({"username":"asset_heir"})
+            )
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(
+            &router,
+            auth_json_req(
+                "DELETE",
+                "/actors/me",
+                &owner,
+                json!({"recovery_code":recovery})
+            )
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+
+    assert_eq!(
+        actos_core::media_cleanup::purge_deleted_media(&pool, &storage, 30)
+            .await
+            .expect("purge"),
+        1
+    );
+    assert!(
+        profile_storage
+            .get_object(media_key(&urls[0]))
+            .await
+            .is_err()
+    );
+    assert!(
+        profile_storage
+            .get_object(media_key(&urls[1]))
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        send(&router, auth_req("GET", &urls[1], &heir)).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            &router,
+            auth_req("DELETE", "/communities/asset_inherited/icon", &heir)
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
 }

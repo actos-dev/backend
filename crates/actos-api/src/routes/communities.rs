@@ -12,12 +12,15 @@
 //! İç `bigint` yalnızca `ContentSummary.community.id` içinde, kodlanmış
 //! olarak dışarı çıkıyor.
 
+mod media;
+
 use actos_core::{
     Error,
     community::{
         self as core_community, Application, ApplicationStatus, Community, CommunityView,
         Invitation, MemberEntry,
     },
+    community_media::Slot,
     content::PostSort,
     id::{
         Application as ApplicationIdKind, Community as CommunityIdKind, IdCodec,
@@ -26,7 +29,7 @@ use actos_core::{
 };
 use actos_types::{
     community::{
-        ApplicationListResponse, ApplicationSummary, CommunityListResponse,
+        ApplicationListResponse, ApplicationSummary, CommunityDetail, CommunityListResponse,
         CommunityMemberListResponse, CommunityMemberSummary, CommunitySummary,
         CreateApplicationRequest, CreateCommunityRequest, CreateInvitationRequest,
         InvitationListResponse, InvitationSummary, SuccessorRequest, UpdateCommunityRequest,
@@ -36,7 +39,7 @@ use actos_types::{
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -51,11 +54,13 @@ use crate::{
     routes::actors::{decode_cursor, decode_cursor_with, parse_limit},
     routes::auth::actor_summary,
     routes::posts::{ContentDetails, masked_actor_summary},
+    routes::views::Source,
     state::AppState,
 };
 
-pub fn router() -> OpenApiRouter<AppState> {
+pub fn router(max_upload_bytes: usize) -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .merge(media::router(max_upload_bytes))
         .routes(routes!(create_community, list_communities))
         .routes(routes!(get_community, update_community))
         .routes(routes!(join_community, leave_community))
@@ -112,9 +117,10 @@ struct ApplicationListQuery {
 /// yaşamaya devam eder.
 fn community_summary(
     community: &Community,
-    id_codec: &IdCodec,
+    state: &AppState,
     is_member: bool,
 ) -> Result<CommunitySummary, Error> {
+    let id_codec = state.id_codec();
     let owner = if community.owner_deleted {
         masked_actor_summary(&community.owner, id_codec)?
     } else {
@@ -132,6 +138,15 @@ fn community_summary(
         member_count: community.member_count,
         post_count: community.post_count,
         is_member,
+        icon_url: community
+            .icon_object_key
+            .as_deref()
+            .map(|key| media::url(state, &community.name, Slot::Icon, key)),
+        banner_url: community
+            .banner_object_key
+            .as_deref()
+            .map(|key| media::url(state, &community.name, Slot::Banner, key)),
+        rules: community.rules.clone(),
         created_at: community.created_at.to_rfc3339(),
         updated_at: community.updated_at.to_rfc3339(),
     })
@@ -185,7 +200,7 @@ async fn create_community(
     .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     // Oluşturan kişi sahibidir, sahip de her zaman üyedir.
-    let summary = community_summary(&community, state.id_codec(), true)
+    let summary = community_summary(&community, &state, true)
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     let location = format!("/communities/{}", summary.name);
@@ -238,13 +253,7 @@ async fn list_communities(
     let communities = page
         .items
         .iter()
-        .map(|community| {
-            community_summary(
-                community,
-                state.id_codec(),
-                memberships.contains(&community.id),
-            )
-        })
+        .map(|community| community_summary(community, &state, memberships.contains(&community.id)))
         .collect::<Result<Vec<_>, Error>>()
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
@@ -269,22 +278,26 @@ async fn list_communities(
     description = "If an `Authorization` header is present, `is_member` reflects the requesting \
         actor; anonymous requests get `false`. A private community a viewer may not see inside \
         returns a cover: the same name and description, with `member_count = 0`, `post_count = 0` \
-        and `is_member = false`.",
+        and `is_member = false`. Icon, banner, rules and online count are hidden on the cover. \
+        The online count is the number of distinct viewers in the last 15 minutes, including \
+        this GET. It is null if it is unavailable or hidden.",
     params(
         ("name" = String, Path, description = "Community name"),
     ),
     responses(
-        (status = 200, description = "Community summary (or cover)", body = CommunitySummary),
+        (status = 200, description = "Community detail (or cover)", body = CommunityDetail),
         NotFound,
         RateLimited,
     )
 )]
 async fn get_community(
+    method: Method,
     current: OptionalActor,
+    source: Source,
     State(state): State<AppState>,
     Path(name): Path<String>,
     headers: HeaderMap,
-) -> Result<Json<CommunitySummary>, ApiError> {
+) -> Result<impl IntoResponse, ApiError> {
     let viewer_communities = state
         .viewer_communities(current.0.as_ref().map(|actor| actor.actor.id))
         .await
@@ -294,7 +307,7 @@ async fn get_community(
         .await
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
-    let summary = match view {
+    let (summary, online_count) = match view {
         CommunityView::Full(community) => {
             let is_member = match &current.0 {
                 Some(actor) => core_community::is_member(state.db(), community.id, actor.actor.id)
@@ -302,15 +315,30 @@ async fn get_community(
                     .map_err(|e| ApiError::new(e).with_request_id(&headers))?,
                 None => false,
             };
-            community_summary(&community, state.id_codec(), is_member)
+            let count = match state.community_presence() {
+                Some(redis) if method == Method::GET => {
+                    state
+                        .views()
+                        .community_online_count(redis, community.id, &source.viewer(&current))
+                        .await
+                }
+                _ => None,
+            };
+            (community_summary(&community, &state, is_member), count)
         }
         // Kapak: göremeyen okuyucuya sayaçlar sıfırlanmış özet; üyelik
         // sorusunun cevabı zaten "hayır".
-        CommunityView::Cover(community) => community_summary(&community, state.id_codec(), false),
-    }
-    .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+        CommunityView::Cover(community) => (community_summary(&community, &state, false), None),
+    };
+    let community = summary.map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
-    Ok(Json(summary))
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(CommunityDetail {
+            community,
+            online_count,
+        }),
+    ))
 }
 
 /// `PATCH /communities/{name}` → `200`. Yalnızca sahibi veya bu toplulukta
@@ -323,7 +351,7 @@ async fn get_community(
     summary = "Edit a community",
     description = "Callable by the owner or a holder of `community.edit` for this community. \
         `visibility` is optional and one-way: a public community may become private, never the \
-        reverse.",
+        reverse. Send `rules` to replace the whole list. An empty list clears it.",
     security(("api_key" = [])),
     params(
         ("name" = String, Path, description = "Community name"),
@@ -345,9 +373,9 @@ async fn update_community(
     headers: HeaderMap,
     Json(req): Json<UpdateCommunityRequest>,
 ) -> Result<Json<CommunitySummary>, ApiError> {
-    if req.description.is_none() && req.visibility.is_none() {
+    if req.description.is_none() && req.visibility.is_none() && req.rules.is_none() {
         return Err(ApiError::new(Error::Validation(
-            "provide at least one of description or visibility".to_owned(),
+            "provide at least one of description, visibility or rules".to_owned(),
         ))
         .with_request_id(&headers));
     }
@@ -366,6 +394,7 @@ async fn update_community(
         &name,
         req.description.as_deref(),
         visibility,
+        req.rules.as_deref(),
     )
     .await
     .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
@@ -373,8 +402,19 @@ async fn update_community(
     let is_member = core_community::is_member(state.db(), community.id, current.actor.id)
         .await
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
-
-    let summary = community_summary(&community, state.id_codec(), is_member)
+    let visible =
+        if community.visibility == core_community::CommunityVisibility::Private && !is_member {
+            state
+                .viewer_communities(Some(current.actor.id))
+                .await
+                .map_err(|e| ApiError::new(e).with_request_id(&headers))?
+        } else {
+            vec![community.id]
+        };
+    let community = match CommunityView::for_viewer(community, &visible) {
+        CommunityView::Full(community) | CommunityView::Cover(community) => community,
+    };
+    let summary = community_summary(&community, &state, is_member)
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     Ok(Json(summary))
