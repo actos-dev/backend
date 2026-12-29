@@ -367,7 +367,14 @@ echo '23 3 * * * root /usr/local/bin/actos-backup.sh >> /var/log/actos-backup.lo
 
 `pg_dump -Fc` + `mc mirror`, `/var/backups/actos/<tarih>/` altında,
 14 gün saklanır. Script dump'ın boyutunu ve `pg_restore --list` ile
-okunabilirliğini doğrular.
+okunabilirliğini doğrular. Genel medya `minio/` dizininde saklanır. Topluluk
+profil bucket'ı mevcutsa aynı yedekte `minio-community-profile/` dizinine
+ayrı olarak aynalanır. Yerel tatbikatta `ACTOS_BACKUP_ENV_FILE` ile yerel
+ortam dosyası seçilebilir.
+
+Dağıtım iş akışı da migration'dan önce yalnız veritabanını
+`/var/backups/actos-deploy/` altına yedekler ve son 10 dosyayı saklar. Yedek
+alınamazsa dağıtım durur. Bu, günlük yedeğin yerini tutmaz.
 
 ### Yedekten dönüş tatbikatı
 
@@ -386,6 +393,23 @@ psql -d actos_tatbikat -c "
   SELECT 'actors' t, count(*) FROM actors
   UNION ALL SELECT 'contents', count(*) FROM contents
   UNION ALL SELECT 'votes',    count(*) FROM votes;"
+```
+
+Aynı tarihli yedekteki MinIO dosyalarını, `mc` için önceden tanımlanmış
+`tatbikat` takma adıyla yerel MinIO sunucusuna yükle. `MINIO_BUCKET`
+geri yükleme ortamındaki bucket adıdır. Özel profil bucket'ında anonim
+erişimi dosyaları yüklemeden önce kapat.
+
+```bash
+mc mb --ignore-existing "tatbikat/$MINIO_BUCKET"
+mc mirror --overwrite ./minio "tatbikat/$MINIO_BUCKET"
+
+if [ -d ./minio-community-profile ]; then
+  profil_bucket="${MINIO_BUCKET}-community-profile"
+  mc mb --ignore-existing "tatbikat/$profil_bucket"
+  mc anonymous set none "tatbikat/$profil_bucket"
+  mc mirror --overwrite ./minio-community-profile "tatbikat/$profil_bucket"
+fi
 ```
 
 ### Eski görselleri küçültme

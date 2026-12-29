@@ -77,6 +77,19 @@ jobs:
           # dosya sırlardan ibaret kalsın.
           export ACTOS_IMAGE="$IMAGE"
 
+          # Migration'dan önce veritabanını yedekle. Yedek alınamaz ya da
+          # okunamazsa `set -e` dağıtımı burada, hiçbir şey değişmeden durdurur.
+          yedek_dizini=/var/backups/actos-deploy
+          yedek="$yedek_dizini/$(date -u +%Y%m%dT%H%M%SZ)-${IMAGE##*:}.dump"
+          (
+            umask 077
+            mkdir -p "$yedek_dizini"
+            docker exec actos_postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$yedek"
+          )
+          docker exec -i actos_postgres pg_restore --list < "$yedek" > /dev/null
+          echo "veritabanı yedeği: $yedek ($(stat -c %s "$yedek") bayt)"
+          ls -1t "$yedek_dizini"/*.dump | tail -n +11 | xargs -r rm --
+
           docker compose -f docker-compose.prod.yml --env-file .env.prod pull api migrate
 
           # `--wait` tek seferlik konteynerlere verilemez: `minio_init` ve
