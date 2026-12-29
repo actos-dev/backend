@@ -13,10 +13,9 @@
 //!
 //! **Neden çoğu fixture actor `actos_core::auth::register` ile (HTTP
 //! `/auth/register` ile DEĞİL) oluşturuluyor:** `/auth/register`
-//! kimliksiz istekler için IP başına saatte yalnızca birkaç kayda izin
-//! veriyor (varsayılan 3/saat, bkz. `crates/actos-core/src/config.rs`
-//! `RATE_LIMIT_REGISTER_IP_CAPACITY`) — sayfalama testleri tek bir router
-//! içinde beşten fazla actor'e ihtiyaç duyuyor. Domain fonksiyonunu
+//! kimliksiz istekler için IP başına kayıt hız sınırına tabidir
+//! (varsayılan 60/gün, bkz. `crates/actos-core/src/config.rs`
+//! `RATE_LIMIT_REGISTER_IP_CAPACITY`). Domain fonksiyonunu
 //! doğrudan çağırmak bu limiti hiç görmez (HTTP katmanından geçmiyor) ve
 //! zaten test edilen şey kayıt akışı değil, profil/sayfalama uçları.
 

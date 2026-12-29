@@ -113,14 +113,13 @@ fn test_config() -> Config {
             id_obfuscation_key: "test-id-obfuscation-key-en-az-otuz-iki-karakter".to_owned(),
             cursor_signing_key: "test-cursor-signing-key-en-az-otuz-iki-karakter".to_owned(),
         },
-        // Ortam değişkeni yokken `from_env` plandaki varsayılan tabloyu
-        // üretiyor. Hız sınırlama davranışını doğrudan sınayan testler bile
-        // (bkz. "Hız sınırlama" bölümü) bu varsayılan tabloyu kullanıyor —
-        // ör. `anonymous.register` varsayılanı 3/saat, bu da tek bir testin
-        // 429'u tetiklemesi için zaten yeterince düşük. Diğer testler için
-        // önemli olan tek şey `build_router`'ın her testi kendi izole
-        // anahtar önekiyle kurması (bkz. dosya başı yorumu) — aksi halde bu
-        // varsayılanlar bile paralel testler arasında çakışırdı.
+        // Ortam değişkeni yokken `from_env` varsayılan limit tablosunu
+        // üretiyor. Hız sınırlama testleri (bkz. "Hız sınırlama" bölümü)
+        // varsayılan değerleri doğrularken, 429'u tetiklemek için çok sayıda
+        // Argon2 hash'i üretmek istemeyen testler `build_router_with_config`
+        // ile kapasiteyi daraltır. Diğer testler için önemli olan tek şey
+        // `build_router`'ın her testi kendi izole anahtar önekiyle kurması
+        // (bkz. dosya başı yorumu) — aksi halde paralel testler çakışırdı.
         rate_limits: LimitTable::from_env().expect("varsayılan limit tablosu geçerli olmalı"),
         storage_quota: StorageQuotaConfig::from_env()
             .expect("varsayılan depolama kotası geçerli olmalı"),
@@ -856,19 +855,19 @@ async fn hicbir_hata_yaniti_sir_sizdirmiyor(pool: PgPool) {
 // --- Hız sınırlama -----------------------------------------------------
 //
 // Faz 6 ile `crate::middleware::ratelimit::enforce` router'a bağlandı; bu
-// iki test o bağlantının **gerçekten** işlediğini kanıtlıyor (token
-// bucket'ın kendisi zaten `actos-core/tests/ratelimit.rs`'te sınanıyor —
-// burada sınanan, HTTP katmanının doğru scope'u seçip doğru header'ları/
-// durum kodunu üretmesi). `POST /auth/register` kullanılıyor çünkü
-// kimliksiz (IP başına) ve düşük varsayılan kapasiteli (3/saat) tek uç —
-// başka bir uçta bunu tetiklemek için ya kimlik kurmak ya da onlarca istek
-// atmak gerekirdi.
+// testler o bağlantının **gerçekten** işlediğini kanıtlıyor (token
+// bucket'ın kendisi ve 60/24h kapasite sınırı `actos-core/tests/ratelimit.rs`'te
+// sınanıyor — burada sınanan, HTTP katmanının doğru scope'u seçip doğru
+// header'ları/durum kodunu üretmesi). Kayıt limiti aşım testleri 60 kez
+// Argon2id koşturmamak için kapasiteyi 3'e daraltarak aynı 429 yolunu
+// hızlıca doğrular.
 
 #[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
 async fn kayit_limiti_asilinca_429_rate_limited_ve_retry_after_donuyor(pool: PgPool) {
-    let router = build_router(pool);
-
-    let capacity = test_config().rate_limits.anonymous.register.capacity;
+    let mut config = test_config();
+    config.rate_limits.anonymous.register.capacity = 3;
+    let capacity = config.rate_limits.anonymous.register.capacity;
+    let router = build_router_with_config(config, pool);
     for i in 0..capacity {
         let (status, body, _) = send(
             &router,
@@ -984,7 +983,9 @@ async fn invalid_registration_uses_only_its_own_quota(pool: PgPool) {
 
 #[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
 async fn concurrent_valid_registrations_share_three_tokens(pool: PgPool) {
-    let router = build_router(pool.clone());
+    let mut config = test_config();
+    config.rate_limits.anonymous.register.capacity = 3;
+    let router = build_router_with_config(config, pool.clone());
     let attempt = |username| {
         send(
             &router,
@@ -1122,4 +1123,108 @@ async fn farkli_actor_type_lar_ayni_kapasiteyi_aliyor(pool: PgPool) {
         human_limit, agent_limit,
         "human ve ai_agent aynı scope'ta aynı kapasiteyi almalı"
     );
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn kimlikli_yazma_ucyuz_kurtarma_ve_anonim_yazma_otuz_sinirini_kullanir(pool: PgPool) {
+    let router = build_router(pool);
+
+    // 1) Registration uses 60/24h per IP by default.
+    let (reg_status, reg_body, reg_headers) = send(
+        &router,
+        json_req(
+            "POST",
+            "/auth/register",
+            json!({ "username": "rl_write_split_user", "actor_type": "human", "display_name": null, "accept_terms": true }),
+        ),
+    )
+    .await;
+    assert_eq!(reg_status, StatusCode::CREATED, "{reg_body}");
+    assert_eq!(reg_headers["x-ratelimit-limit"], "60");
+    assert_eq!(reg_headers["x-ratelimit-remaining"], "59");
+    let api_key = reg_body["api_key"].as_str().expect("api_key string olmalı");
+
+    // 2) Signed-in generic write (`POST /auth/keys`) uses actor.write (300/hour).
+    let (key1_status, key1_body, key1_headers) = send(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/auth/keys")
+            .header(header::AUTHORIZATION, format!("Bearer {api_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"label":"first"}"#))
+            .expect("istek kurulabilmeli"),
+    )
+    .await;
+    assert_eq!(key1_status, StatusCode::CREATED, "{key1_body}");
+    assert_eq!(key1_headers["x-ratelimit-limit"], "300");
+    assert_eq!(key1_headers["x-ratelimit-remaining"], "299");
+
+    // 3) Signed-in recovery (`POST /auth/recovery-codes/regenerate`) stays at 30/hour
+    //    in its own bucket, not raised to 300.
+    let (regen_status, regen_body, regen_headers) = send(
+        &router,
+        auth_req("POST", "/auth/recovery-codes/regenerate", api_key),
+    )
+    .await;
+    assert_eq!(regen_status, StatusCode::OK, "{regen_body}");
+    assert_eq!(regen_headers["x-ratelimit-limit"], "30");
+    assert_eq!(regen_headers["x-ratelimit-remaining"], "29");
+
+    // 4) A second signed-in generic write decrements the 300 bucket (298),
+    //    proving recovery and generic writes do not share tokens.
+    let (key2_status, key2_body, key2_headers) = send(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/auth/keys")
+            .header(header::AUTHORIZATION, format!("Bearer {api_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"label":"second"}"#))
+            .expect("istek kurulabilmeli"),
+    )
+    .await;
+    assert_eq!(key2_status, StatusCode::CREATED, "{key2_body}");
+    assert_eq!(key2_headers["x-ratelimit-limit"], "300");
+    assert_eq!(key2_headers["x-ratelimit-remaining"], "298");
+
+    // 5) Anonymous generic write stays at 30/hour per IP.
+    let (anon_write_status, _, anon_write_headers) =
+        send(&router, json_req("POST", "/auth/keys", json!({}))).await;
+    assert_eq!(anon_write_status, StatusCode::UNAUTHORIZED);
+    assert_eq!(anon_write_headers["x-ratelimit-limit"], "30");
+    assert_eq!(anon_write_headers["x-ratelimit-remaining"], "29");
+
+    // 6) Anonymous recovery stays at 5/day per IP.
+    let (anon_rec_status, _, anon_rec_headers) = send(
+        &router,
+        json_req(
+            "POST",
+            "/auth/recover",
+            json!({ "username": "rl_write_split_user", "recovery_code": "0000-0000-0000" }),
+        ),
+    )
+    .await;
+    assert_eq!(anon_rec_status, StatusCode::UNAUTHORIZED);
+    assert_eq!(anon_rec_headers["x-ratelimit-limit"], "5");
+    assert_eq!(anon_rec_headers["x-ratelimit-remaining"], "4");
+
+    // 7) Signed-in registration is still classified per IP under Scope::Register (60/24h),
+    //    not routed through the authenticated write bucket.
+    let (authed_reg_status, authed_reg_body, authed_reg_headers) = send(
+        &router,
+        Request::builder()
+            .method("POST")
+            .uri("/auth/register")
+            .header(header::AUTHORIZATION, format!("Bearer {api_key}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "username": "rl_write_split_user_2", "actor_type": "human", "display_name": null, "accept_terms": true }).to_string(),
+            ))
+            .expect("istek kurulabilmeli"),
+    )
+    .await;
+    assert_eq!(authed_reg_status, StatusCode::CREATED, "{authed_reg_body}");
+    assert_eq!(authed_reg_headers["x-ratelimit-limit"], "60");
+    assert_eq!(authed_reg_headers["x-ratelimit-remaining"], "58");
 }

@@ -83,7 +83,11 @@ fn test_config() -> Config {
 
 #[allow(clippy::expect_used)]
 fn build_router(pool: PgPool) -> Router {
-    let config = test_config();
+    build_router_with_config(test_config(), pool)
+}
+
+#[allow(clippy::expect_used)]
+fn build_router_with_config(config: Config, pool: PgPool) -> Router {
     let id_codec = IdCodec::new(&config.security.id_obfuscation_key).expect("geçerli anahtar");
     let cursor_codec = CursorCodec::new(&config.security.cursor_signing_key);
     let redis = deadpool_redis::Config::from_url(config.redis.url.clone())
@@ -307,12 +311,15 @@ async fn docs_hala_200_html_ve_kendi_gevsek_cspsi_var(pool: PgPool) {
 
 #[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
 async fn rate_limit_isabeti_scope_etiketiyle_sayiliyor(pool: PgPool) {
-    let router = build_router(pool);
+    // Varsayılan `/auth/register` kapasitesi 60/gün olduğu için bu test
+    // 60 kez Argon2id çalıştırmadan `register` ret sayacını tetiklemek üzere
+    // kapasiteyi 3'e daraltır.
+    let mut config = test_config();
+    config.rate_limits.anonymous.register.capacity = 3;
+    let capacity = config.rate_limits.anonymous.register.capacity;
+    let invalid_capacity = config.rate_limits.anonymous.register_invalid.capacity;
+    let router = build_router_with_config(config, pool);
 
-    // `/auth/register` anonim kovası (`RATE_LIMIT_REGISTER_IP_CAPACITY`,
-    // varsayılan 3/saat) — kapasiteyi aşana kadar art arda çağırıp en az bir
-    // `429` üretiyoruz.
-    let capacity = test_config().rate_limits.anonymous.register.capacity;
     for i in 0..=capacity {
         let body =
             format!(r#"{{"username":"rl_metrik_{i}","actor_type":"human","accept_terms":true}}"#);
@@ -325,11 +332,6 @@ async fn rate_limit_isabeti_scope_etiketiyle_sayiliyor(pool: PgPool) {
         send(&router, req).await;
     }
 
-    let invalid_capacity = test_config()
-        .rate_limits
-        .anonymous
-        .register_invalid
-        .capacity;
     for _ in 0..=invalid_capacity {
         let req = Request::post("/auth/register")
             .header(axum::http::header::CONTENT_TYPE, "application/json")
