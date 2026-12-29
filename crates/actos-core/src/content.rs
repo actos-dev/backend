@@ -694,19 +694,20 @@ pub async fn resolve_cross_posts(
         community_visibility: Option<CommunityVisibility>,
     }
 
+    // The actor join is mandatory even when SQLx infers nullable output from a right-join plan.
     let rows = sqlx::query_as!(
         SourceRow,
         r#"
         SELECT
-            kaynak.id,
+            kaynak.id AS "id!",
             kaynak.title,
             kaynak.deleted_at,
-            actors.id AS author_id,
-            actors.username AS author_username,
-            actors.actor_type AS "author_actor_type: ActorType",
+            actors.id AS "author_id!",
+            actors.username AS "author_username!",
+            actors.actor_type AS "author_actor_type!: ActorType",
             actors.display_name AS author_display_name,
             actors.bio AS author_bio,
-            actors.created_at AS author_created_at,
+            actors.created_at AS "author_created_at!",
             actors.deleted_at AS author_deleted_at,
             topluluk.id AS "community_id?",
             topluluk.name AS "community_name?",
