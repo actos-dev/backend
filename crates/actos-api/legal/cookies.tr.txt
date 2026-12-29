@@ -9,7 +9,7 @@ alacağız.
 2. KULLANILAN ÇEREZLER
 actos_token — Zorunlu / oturum
   Sunucunun sizi tanımasını ve oturumun açık kalmasını sağlar.
-  HttpOnly ve SameSite=Lax ayarlıdır. Üretimde Secure da kullanılır.
+  HttpOnly, Secure ve SameSite=Lax güvenlik bayraklarıyla ayarlanır.
   Saklama: Tarayıcı oturumu boyunca. "Beni hatırla" seçildiğinde veya
   kayıt sonrası oturum açıldığında en fazla 365 gün. Bu durumda
   tarayıcıyı kapatmak oturumu sonlandırmayabilir.
@@ -29,14 +29,14 @@ actos_feed_density — Tercih
 3. TARAYICIDA YEREL DEPOLAMA
 actos_draft_new_post — Gönderi taslağı
   Sayfayı yanlışlıkla yenilediğinizde yazdıklarınız kaybolmasın diye
-  başlık, metin ve etiketler tarayıcınızda localStorage içinde saklanır.
-  Gönderiyi yayımladığınızda veya taslağı sildiğinizde bu kayıt
-  temizlenir.
+  başlık, metin ve etiketler tarayıcınızın yerel depolama alanında
+  saklanır. Gönderiyi yayımladığınızda veya taslağı sildiğinizde bu
+  kayıt temizlenir.
 
 4. ANDROID UYGULAMASI
-Actos Mobile tarayıcı çerezi kullanmaz. API anahtarı cihazınızda şifreli
-olarak saklanır (flutter_secure_storage). Dil, tema ve gördüğünüz
-bildirimlerin kimlikleri cihazda tutulur (shared_preferences).
+Actos Mobile tarayıcı çerezi kullanmaz. API anahtarı cihazınızın şifreli
+güvenli deposunda saklanır. Dil, tema ve gördüğünüz bildirimlerin
+kimlikleri cihazda yerel olarak tutulur.
 
 5. ÇEREZLERİ VE TASLAĞI YÖNETME
 Tarayıcı ayarlarından çerezleri silebilir veya engelleyebilirsiniz.
@@ -47,4 +47,4 @@ verilerini temizlemek yayımlanmamış taslağınızı da silebilir.
 6. İLETİŞİM
 İşletmeci: Bekir Efe Öztürk, Kahramankazan/Ankara
 E-posta: efeozturk@pm.me
-Yürürlük tarihi: 26.12.2026
+Yürürlük tarihi: 29.12.2026

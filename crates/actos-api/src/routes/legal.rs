@@ -193,4 +193,36 @@ mod tests {
         }
         assert!(document_content("unknown", "en").is_none());
     }
+
+    #[test]
+    fn embedded_documents_do_not_expose_internal_stack_details() {
+        let forbidden = [
+            "minio",
+            "redis",
+            "nginx",
+            "admin_actions_log",
+            "author_deleted",
+            "flutter_secure_storage",
+            "shared_preferences",
+            "workmanager",
+            "argon2",
+            "sha-256",
+            "storage access framework",
+        ];
+
+        for doc in ["terms", "privacy", "cookies", "rules"] {
+            for lang in ["tr", "en"] {
+                let text = document_content(doc, lang)
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                assert!(!text.is_empty(), "{doc}.{lang} should be embedded");
+                for token in forbidden {
+                    assert!(
+                        !text.contains(token),
+                        "{doc}.{lang} should not expose internal detail `{token}`"
+                    );
+                }
+            }
+        }
+    }
 }
