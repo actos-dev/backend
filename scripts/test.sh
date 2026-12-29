@@ -173,7 +173,8 @@ fi
 
 ready=0
 for _ in $(seq 1 100); do
-    if docker exec "$container_name" pg_isready -U "$pg_user" -d "$pg_db" >/dev/null 2>&1; then
+    # TCP only: the image's temporary init server listens on the socket alone.
+    if docker exec "$container_name" pg_isready -h 127.0.0.1 -U "$pg_user" -d "$pg_db" >/dev/null 2>&1; then
         ready=1
         break
     fi
