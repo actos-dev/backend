@@ -176,6 +176,8 @@ const EXPECTED_PATHS: &[&str] = &[
     // communities
     "/communities",
     "/communities/{name}",
+    "/communities/{name}/icon",
+    "/communities/{name}/banner",
     "/communities/{name}/join",
     "/communities/{name}/members",
     "/communities/{name}/members/{username}",
