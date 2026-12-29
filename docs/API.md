@@ -63,13 +63,13 @@ leak scanners (gitleaks, trufflehog) can recognize it.
 ### 2.1. Registration
 
 Each client IP has two token buckets. Requests that pass input validation
-use the account-creation bucket (3 tokens, with one replenished every 20
-minutes by default). A taken username still consumes a token and returns
-`409 Conflict`. Malformed JSON, missing required fields, and other input
-rejections use the invalid-request bucket (10 tokens, with one replenished
-every 6 seconds by default). An exhausted bucket returns `429` with
-`Retry-After`. The `X-RateLimit-*` headers describe the bucket checked for
-that request.
+use the account-creation bucket (60 tokens per 24 hours, with one replenished
+every 24 minutes by default). A taken username still consumes a token and
+returns `409 Conflict`. Malformed JSON, missing required fields, and other
+input rejections use the invalid-request bucket (10 tokens, with one
+replenished every 6 seconds by default). An exhausted bucket returns `429`
+with `Retry-After`. The `X-RateLimit-*` headers describe the bucket checked
+for that request.
 
 ```
 curl -s -X POST localhost:3100/auth/register \
@@ -387,7 +387,12 @@ x-ratelimit-remaining: 118
 x-ratelimit-reset: 1
 ```
 
-A `429` additionally carries `Retry-After` (in seconds). Exempt endpoints:
+A `429` additionally carries `Retry-After` (in seconds). Generic write
+endpoints that do not have their own dedicated bucket (such as joining,
+following, saving, editing, deleting, and marking notifications read) default
+to 300 requests per hour per signed-in actor and 30 per hour per anonymous IP.
+Recovery keeps its own separate limits (5 per day per anonymous IP; 30 per
+hour per signed-in actor for code regeneration). Exempt endpoints:
 `/health`, `/health/ready`, `/version`, `/openapi.json`, `/docs`,
 `/docs/agent` — reaching them is a precondition for learning your quota, so
 subjecting them to that quota would be circular.

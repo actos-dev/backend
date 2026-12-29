@@ -180,7 +180,7 @@ certbot --nginx -d media.actos.com.tr
 ### 3.4 Cloudflare ve gerçek IP — atlanamaz
 
 Proxy açıkken sunucuya gelen isteklerin kaynak IP'si Cloudflare'dir.
-Actos'un hız sınırı kovalarının bir kısmı IP bazlı (`register` 3/saat,
+Actos'un hız sınırı kovalarının bir kısmı IP bazlı (`register` 60/gün,
 `register_invalid` 10/dakika, `recover` 5/gün, anonim `write` 30/saat).
 Bu adım yapılmazsa **tüm dünya tek bir kovayı paylaşır ve kayıt fiilen kilitlenir**.
 
@@ -202,12 +202,16 @@ tail -1 /var/log/nginx/access.log     # senin IP'n görünmeli, 172.x/104.x değ
 `X-Forwarded-For`'un sondan bir önceki girdisini alır (nginx'in eklediği
 Cloudflare adresini atlar).
 
-The invalid registration bucket uses `RATE_LIMIT_REGISTER_INVALID_IP_CAPACITY`
-(default `10`) and `RATE_LIMIT_REGISTER_INVALID_IP_WINDOW_SECS` (default
-`60`). The defaults apply without host environment changes. Both registration
-buckets use the same trusted client-IP resolution and return `429` if Redis
-is unavailable. Their rejection metric scopes are `register` and
-`register_invalid`.
+The registration creation bucket uses `RATE_LIMIT_REGISTER_IP_CAPACITY`
+(default `60`) and `RATE_LIMIT_REGISTER_IP_WINDOW_SECS` (default `86400`),
+and the invalid registration bucket uses
+`RATE_LIMIT_REGISTER_INVALID_IP_CAPACITY` (default `10`) and
+`RATE_LIMIT_REGISTER_INVALID_IP_WINDOW_SECS` (default `60`). Generic
+authenticated writes use `RATE_LIMIT_WRITE_CAPACITY` (default `300`) and
+`RATE_LIMIT_WRITE_WINDOW_SECS` (default `3600`). The defaults apply without
+host environment changes. Both registration buckets use the same trusted
+client-IP resolution and return `429` if Redis is unavailable. Their
+rejection metric scopes are `register` and `register_invalid`.
 
 ---
 

@@ -62,15 +62,7 @@ use tower::ServiceExt as _;
 
 #[allow(clippy::expect_used)]
 fn test_config() -> Config {
-    let mut rate_limits = LimitTable::from_env().expect("varsayılan limit tablosu geçerli olmalı");
-    // Bu senaryo tek bir "IP"den (test istemcisi) art arda 7 actor
-    // kaydediyor — varsayılan IP başına kayıt kotası (3/saat, bkz.
-    // `actos_core::config::LimitTable::from_env`) bunun için tasarlanmadı
-    // (kötüye kullanımı sınırlamak için var). Testin sınadığı şey akışın
-    // kendisi, hız sınırı değil, o yüzden yalnızca bu kovayı büyütüyoruz —
-    // diğer her kova (post/comment/vote/...) varsayılanında kalıyor, bu
-    // senaryo onları aşacak kadar istek atmıyor.
-    rate_limits.anonymous.register.capacity = 50;
+    let rate_limits = LimitTable::from_env().expect("varsayılan limit tablosu geçerli olmalı");
     Config {
         server: ServerConfig {
             addr: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),

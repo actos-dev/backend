@@ -31,13 +31,29 @@ Run what CI runs:
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-docker compose up -d --wait
-set -a && . ./.env && set +a
-cargo test --workspace
+SQLX_OFFLINE=true cargo clippy --workspace --all-targets --locked -- -D warnings
+docker compose up -d --wait redis presence minio minio_init
+./scripts/test.sh
 ```
 
-All four must pass. `-D warnings` is not advisory.
+All checks must pass. `-D warnings` is not advisory.
+
+Use `./scripts/test.sh` as the default way to run tests locally (including for
+AI agents). Each `sqlx::test` creates a fresh database, which causes heavy
+fsync traffic on the persistent `actos_postgres` container. `scripts/test.sh`
+spins up a throwaway Postgres container (using tmpfs capped at 4 GB when
+`MemAvailable` is at least 8 GiB, or an anonymous disk volume otherwise) with
+`fsync=off`, sets `SQLX_OFFLINE=true`, runs Cargo at low CPU/I/O priority with
+bounded parallelism, and cleans up only its own container and volume on exit or
+`Ctrl-C`. Extra arguments pass straight through to `cargo test`:
+
+```bash
+./scripts/test.sh -p actos-core ratelimit
+```
+
+Useful overrides: `ACTOS_TEST_PG_MIN_MEM_AVAILABLE_MB` (default `8192`),
+`ACTOS_TEST_JOBS` (default `8`), and `ACTOS_TEST_THREADS` (default `8`).
+CI keeps its own compose setup.
 
 If you changed an endpoint or a DTO, refresh the committed spec:
 

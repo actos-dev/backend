@@ -56,6 +56,7 @@ fn dummy_limit_table() -> LimitTable {
             search: cfg,
             inbox: cfg,
             view: cfg,
+            write: cfg,
         },
         anonymous: AnonymousLimits {
             register: cfg,
@@ -532,6 +533,119 @@ async fn record_key_use_ve_drain_key_uses() {
         second_drain.is_empty(),
         "ilk drain her şeyi temizlemiş olmalı, ikinci drain boş dönmeli"
     );
+}
+
+// --- Tuned defaults: registration (60/24h) and actor write (300/h) ------
+
+#[tokio::test]
+async fn varsayilan_kayit_limiti_altmis_istek_sonra_reddediyor() {
+    let table = LimitTable::from_env().expect("varsayılan limit tablosu geçerli olmalı");
+    let pool = make_pool();
+    let test_prefix = format!("test:{}:", Uuid::new_v4());
+    let limiter = RateLimiter::with_prefix(pool, table, test_prefix);
+
+    let classroom_ip = Subject::Ip(IpAddr::V4(std::net::Ipv4Addr::new(198, 51, 100, 42)));
+    let other_ip = Subject::Ip(IpAddr::V4(std::net::Ipv4Addr::new(198, 51, 100, 43)));
+
+    for i in 0..60u32 {
+        let decision = limiter
+            .check_at(Scope::Register, &classroom_ip, None, BASE_MS)
+            .await;
+        assert!(decision.allowed, "istek {i}/60 izinli olmalı");
+        assert_eq!(decision.limit, 60);
+        assert_eq!(decision.remaining, 59 - i);
+        assert!(decision.retry_after.is_none());
+    }
+
+    let rejected = limiter
+        .check_at(Scope::Register, &classroom_ip, None, BASE_MS)
+        .await;
+    assert!(!rejected.allowed, "61. kayıt isteği reddedilmeli");
+    assert_eq!(rejected.limit, 60);
+    assert_eq!(rejected.remaining, 0);
+    assert_eq!(rejected.reset_after, Duration::from_secs(86_400));
+    let retry_after = rejected
+        .retry_after
+        .expect("reddedilen 61. istekte retry_after dolu olmalı");
+    // 86_400s / 60 = 1_440s (24 dakika) per token.
+    assert_eq!(retry_after, Duration::from_secs(1_440));
+
+    // Different IP is unaffected.
+    let other_decision = limiter
+        .check_at(Scope::Register, &other_ip, None, BASE_MS)
+        .await;
+    assert!(other_decision.allowed);
+    assert_eq!(other_decision.limit, 60);
+    assert_eq!(other_decision.remaining, 59);
+
+    // Invalid registration stays on its own 10/min bucket.
+    let invalid_decision = limiter
+        .check_at(Scope::RegisterInvalid, &classroom_ip, None, BASE_MS)
+        .await;
+    assert!(invalid_decision.allowed);
+    assert_eq!(invalid_decision.limit, 10);
+    assert_eq!(invalid_decision.remaining, 9);
+}
+
+#[tokio::test]
+async fn kimlikli_yazma_yeni_kovayi_kullanirken_kurtarma_ve_anonim_yazma_eski_degerde_kaliyor() {
+    let table = LimitTable::from_env().expect("varsayılan limit tablosu geçerli olmalı");
+    let pool = make_pool();
+    let test_prefix = format!("test:{}:", Uuid::new_v4());
+    let limiter = RateLimiter::with_prefix(pool, table, test_prefix);
+
+    let actor = rand_actor();
+    let ip = Subject::Ip(IpAddr::V4(std::net::Ipv4Addr::new(198, 51, 100, 77)));
+
+    // Signed-in generic write uses the 300/hour actor.write bucket.
+    let actor_write = limiter.check_at(Scope::Write, &actor, None, BASE_MS).await;
+    assert!(actor_write.allowed);
+    assert_eq!(actor_write.limit, 300);
+    assert_eq!(actor_write.remaining, 299);
+
+    // Signed-in recovery stays at 30/hour in its own Redis bucket.
+    for i in 0..30u32 {
+        let decision = limiter
+            .check_at(Scope::Recover, &actor, None, BASE_MS)
+            .await;
+        assert!(decision.allowed, "kurtarma isteği {i}/30 izinli olmalı");
+        assert_eq!(decision.limit, 30);
+        assert_eq!(decision.remaining, 29 - i);
+    }
+    let recover_over = limiter
+        .check_at(Scope::Recover, &actor, None, BASE_MS)
+        .await;
+    assert!(!recover_over.allowed, "31. kimlikli kurtarma reddedilmeli");
+    assert_eq!(recover_over.limit, 30);
+    assert_eq!(recover_over.remaining, 0);
+
+    // Exhausting signed-in recovery did not consume signed-in write tokens.
+    let actor_write_second = limiter.check_at(Scope::Write, &actor, None, BASE_MS).await;
+    assert!(actor_write_second.allowed);
+    assert_eq!(actor_write_second.limit, 300);
+    assert_eq!(actor_write_second.remaining, 298);
+
+    // Anonymous generic write stays at 30/hour per IP.
+    for i in 0..30u32 {
+        let decision = limiter.check_at(Scope::Write, &ip, None, BASE_MS).await;
+        assert!(decision.allowed, "anonim yazma {i}/30 izinli olmalı");
+        assert_eq!(decision.limit, 30);
+        assert_eq!(decision.remaining, 29 - i);
+    }
+    let anon_write_over = limiter.check_at(Scope::Write, &ip, None, BASE_MS).await;
+    assert!(!anon_write_over.allowed);
+    assert_eq!(anon_write_over.limit, 30);
+
+    // Anonymous recovery stays at 5/day per IP.
+    for i in 0..5u32 {
+        let decision = limiter.check_at(Scope::Recover, &ip, None, BASE_MS).await;
+        assert!(decision.allowed, "anonim kurtarma {i}/5 izinli olmalı");
+        assert_eq!(decision.limit, 5);
+        assert_eq!(decision.remaining, 4 - i);
+    }
+    let anon_recover_over = limiter.check_at(Scope::Recover, &ip, None, BASE_MS).await;
+    assert!(!anon_recover_over.allowed);
+    assert_eq!(anon_recover_over.limit, 5);
 }
 
 // --- `config_from_json` --------------------------------------------------

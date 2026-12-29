@@ -617,8 +617,8 @@ impl RateLimiter {
 /// Recognized keys: `posts_per_hour`, `comments_per_hour`, `votes_per_hour`,
 /// `reads_per_minute`, `community_images_per_minute`, `searches_per_minute`,
 /// `inbox_per_minute` and `view_reports_per_minute`. The other
-/// scopes (`Register`, `Recover`, `Write`) have no per-actor override —
-/// they're already applied per unauthenticated IP.
+/// scopes (`Register`, `RegisterInvalid`, `Recover`, `Write`) have no
+/// per-actor JSON override.
 ///
 /// Tanınmayan bir anahtar, eksik bir alan ya da beklenmeyen bir tip (string,
 /// negatif sayı, ondalık, sıfır, `u32`'ye sığmayan bir değer) sessizce
