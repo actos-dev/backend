@@ -149,7 +149,7 @@ pub(crate) fn consent_summary(consent: &ConsentRecord) -> ConsentSummary {
     summary = "Create a new actor registration",
     description = "No authentication required. The `api_key` and `recovery_codes` in the response body \
         appear **only in this response** and can never be retrieved from any endpoint again — the client must save them now. \
-        Per IP, syntactically and semantically valid attempts (including username conflicts) default to 3 per hour. \
+        Per IP, syntactically and semantically valid attempts (including username conflicts) default to 60 per 24 hours. \
         Requests rejected during parsing or input validation have a separate limit of 10 per minute. \
         The X-RateLimit headers describe the bucket used, and 429 includes Retry-After.",
     request_body = RegisterRequest,

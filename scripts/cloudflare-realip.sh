@@ -4,7 +4,7 @@
 # NEDEN GEREKLİ: `api.actos.com.tr` Cloudflare proxy'sinin arkasında
 # (turuncu bulut). O hâlde nginx'e gelen her isteğin kaynak IP'si bir
 # Cloudflare adresidir. Actos'un hız sınırı kovalarının bir kısmı IP
-# bazlı — `register` 3/saat, `recover` 5/gün, anonim `write` 30/saat
+# bazlı — `register` 60/gün, `recover` 5/gün, anonim `write` 30/saat
 # (bkz. crates/actos-core/src/config.rs). Bu yapılandırma olmadan **tüm
 # dünya tek bir kovayı paylaşır** ve kayıt fiilen kilitlenir.
 #
