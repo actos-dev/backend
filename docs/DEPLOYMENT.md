@@ -251,6 +251,17 @@ workflow'u onu istiyor); istersen oraya manuel onay kuralı ekle.
 
 CI ve üretim Compose dosyaları MinIO ile `mc` imajlarını [GHCR aynasındaki](https://github.com/netvark/minio-docker-build) içerik digest’lerine sabitler. İmaj güncellemelerinde iki Compose dosyasını birlikte güncelle.
 
+Topluluk profili için `minio_init` ayrıca `${MINIO_BUCKET}-community-profile`
+bucket'ını kurar ve anonim erişimi kapatır. API görselleri topluluk görünürlüğünü
+kontrol ederek sunar. `API_PUBLIC_BASE_URL` mutlak görsel adreslerinde kullanılır.
+`COMMUNITY_PRESENCE_REDIS_URL` ayrı, kalıcı kayıt tutmayan Redis hizmetine
+işaret eder. Bu bağlantı yoksa çevrimiçi sayısı `null` döner.
+
+0037 sonrası önceki API imajına dönülebilir. Şemayı ve özel bucket'ı yerinde
+bırakıp yalnızca API imajını geri alın. Eski migration job'ı gömülü listesinde
+0037'yi tanımaz, bu yüzden onun yerine güncel migration job'ını koruyun
+veya geri alınan API'yi `--no-deps` ile başlatın.
+
 Frontend deposunda aynı desen iki iş akışıyla uygulanır:
 
 - `frontend/.github/workflows/ci.yml` — `check` (lint, typecheck, test,

@@ -657,6 +657,13 @@ olarak kalır ve isim rezerve kalır. `idx_communities_visibility_created
 `idx_communities_open_visibility_created` aynı taramayı `WHERE closed_at IS NULL`
 ile açar.
 
+0037 migration'ı `icon_object_key` ve `banner_object_key` alanlarını ekler.
+Bu nullable alanlar özel profil bucket'ındaki WebP nesnelerini gösterir.
+`rules` alanı sıralı bir JSONB dizisidir ve varsayılan değeri `[]`'dir.
+`community_media_cleanup` tamamlanmamış yüklemeleri ve kaldırılan nesneleri
+izler. Topluluk kapanınca trigger her iki nesneyi de temizlik kuyruğuna alır.
+Çevrimiçi sayısı Postgres'te tutulmaz ve geçici Redis hizmetinde hesaplanır.
+
 #### `community_members`
 
 ```
