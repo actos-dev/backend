@@ -371,6 +371,12 @@ pub struct ScopeLimits {
     pub inbox: RateLimitConfig,
     /// `POST /views`.
     pub view: RateLimitConfig,
+    /// Generic write endpoints for authenticated actors (e.g. follow, save,
+    /// join, edit, delete, mark notifications read) that don't have their own
+    /// dedicated bucket. Separate from [`AnonymousLimits::write`] (30/hour per
+    /// IP) and from signed-in `Scope::Recover` (which stays at 30/hour in its
+    /// own Redis bucket).
+    pub write: RateLimitConfig,
 }
 
 /// Kimliksiz (IP başına) istekler için scope başına limitler.
@@ -394,15 +400,15 @@ pub struct AnonymousLimits {
     pub inbox: RateLimitConfig,
     /// `POST /views`.
     pub view: RateLimitConfig,
-    /// A single, conservative bucket for all other write endpoints that
-    /// aren't otherwise tabulated (e.g. follow, delete). [`Scope::Write`],
-    /// and — for unauthenticated requests — scopes like [`Scope::Post`]/
-    /// [`Scope::Comment`]/[`Scope::Vote`] that would normally be expected to
-    /// be authenticated but somehow got called without authentication, fall
-    /// into this bucket. The same bucket is also used for an authenticated
-    /// actor's `Register`/`Recover`/`Write` scopes (see [`LimitTable::
-    /// resolve`]) — these three scopes never had a separate actor table,
-    /// since they were only ever defined per IP anyway.
+    /// A single, conservative bucket for unauthenticated write endpoints that
+    /// aren't otherwise tabulated (e.g. follow, delete). [`Scope::Write`] for
+    /// unauthenticated callers, and scopes like [`Scope::Post`]/
+    /// [`Scope::Comment`]/[`Scope::Vote`] called without credentials, fall
+    /// into this bucket. Signed-in [`Scope::Write`] uses
+    /// [`ScopeLimits::write`] instead, while signed-in `Scope::Recover` (e.g.
+    /// `POST /auth/recovery-codes/regenerate`) and defensive `Register`/
+    /// `RegisterInvalid` actor matches stay on this conservative bucket in
+    /// their own Redis keys (see [`LimitTable::resolve`]).
     pub write: RateLimitConfig,
 }
 
@@ -438,15 +444,15 @@ impl LimitTable {
                 Scope::Search => self.actor.search,
                 Scope::Inbox => self.actor.inbox,
                 Scope::View => self.actor.view,
-                // Register/Recover/Write were never tabulated for
-                // authenticated actors (only defined per IP) — if an
-                // authenticated caller ends up hitting these scopes
-                // (defensive: in practice `classify` only maps these scopes
-                // to anonymous routes), it falls into the anonymous "other
-                // writes" bucket.
-                Scope::Register | Scope::RegisterInvalid | Scope::Recover | Scope::Write => {
-                    self.anonymous.write
-                }
+                Scope::Write => self.actor.write,
+                // `POST /auth/register` is always rate-limited per IP in
+                // `routes::auth::register` (middleware `classify` returns
+                // `None`). Signed-in `Scope::Recover` (e.g.
+                // `POST /auth/recovery-codes/regenerate`) deliberately stays
+                // on the conservative 30/hour limit (`anonymous.write`) in its
+                // own Redis bucket (`rl:recover:a:{id}`), rather than sharing
+                // the wider `actor.write` budget.
+                Scope::Register | Scope::RegisterInvalid | Scope::Recover => self.anonymous.write,
             },
             Subject::Ip(_) => match scope {
                 Scope::Register => self.anonymous.register,
@@ -541,13 +547,22 @@ impl LimitTable {
                     60,
                     60
                 ),
+                write: rl!(
+                    "RATE_LIMIT_WRITE_CAPACITY",
+                    "RATE_LIMIT_WRITE_WINDOW_SECS",
+                    300,
+                    3600
+                ),
             },
             anonymous: AnonymousLimits {
+                // 60 per 24 hours per IP so an entire classroom behind a
+                // shared NAT can register together, while the continuous
+                // refill keeps the long-run rate capped at 60/day.
                 register: rl!(
                     "RATE_LIMIT_REGISTER_IP_CAPACITY",
                     "RATE_LIMIT_REGISTER_IP_WINDOW_SECS",
-                    3,
-                    3600
+                    60,
+                    86_400
                 ),
                 register_invalid: rl!(
                     "RATE_LIMIT_REGISTER_INVALID_IP_CAPACITY",
@@ -624,6 +639,7 @@ impl LimitTable {
             ("RATE_LIMIT_SEARCH_CAPACITY", self.actor.search),
             ("RATE_LIMIT_INBOX_CAPACITY", self.actor.inbox),
             ("RATE_LIMIT_VIEW_CAPACITY", self.actor.view),
+            ("RATE_LIMIT_WRITE_CAPACITY", self.actor.write),
             ("RATE_LIMIT_VIEW_IP_CAPACITY", self.anonymous.view),
             ("RATE_LIMIT_REGISTER_IP_CAPACITY", self.anonymous.register),
             (
@@ -649,5 +665,97 @@ impl LimitTable {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+
+    use super::*;
+
+    #[test]
+    fn default_limits_match_tuned_register_and_write_values() {
+        let table = LimitTable::from_env().expect("default limit table must be valid");
+        let actor = Subject::Actor { id: 42 };
+        let ip = Subject::Ip(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10)));
+
+        assert_eq!(
+            table.anonymous.register,
+            RateLimitConfig {
+                capacity: 60,
+                window: Duration::from_secs(86_400),
+            }
+        );
+        assert_eq!(
+            table.anonymous.register_invalid,
+            RateLimitConfig {
+                capacity: 10,
+                window: Duration::from_secs(60),
+            }
+        );
+        assert_eq!(
+            table.actor.write,
+            RateLimitConfig {
+                capacity: 300,
+                window: Duration::from_secs(3600),
+            }
+        );
+        assert_eq!(
+            table.anonymous.write,
+            RateLimitConfig {
+                capacity: 30,
+                window: Duration::from_secs(3600),
+            }
+        );
+        assert_eq!(
+            table.anonymous.recover,
+            RateLimitConfig {
+                capacity: 5,
+                window: Duration::from_secs(86_400),
+            }
+        );
+
+        assert_eq!(
+            table.resolve(Scope::Register, &ip),
+            table.anonymous.register
+        );
+        assert_eq!(
+            table.resolve(Scope::RegisterInvalid, &ip),
+            table.anonymous.register_invalid
+        );
+        assert_eq!(table.resolve(Scope::Write, &actor), table.actor.write);
+        assert_eq!(table.resolve(Scope::Recover, &actor), table.anonymous.write);
+        assert_eq!(table.resolve(Scope::Write, &ip), table.anonymous.write);
+        assert_eq!(table.resolve(Scope::Recover, &ip), table.anonymous.recover);
+    }
+
+    #[test]
+    fn validate_rejects_zero_actor_write_and_register_capacity() {
+        let mut table = LimitTable::from_env().expect("default limit table must be valid");
+        table.actor.write.capacity = 0;
+        let err = table
+            .validate()
+            .expect_err("zero actor write capacity must fail validation");
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                name: "RATE_LIMIT_WRITE_CAPACITY",
+                ..
+            }
+        ));
+
+        let mut table = LimitTable::from_env().expect("default limit table must be valid");
+        table.anonymous.register.capacity = 0;
+        let err = table
+            .validate()
+            .expect_err("zero register IP capacity must fail validation");
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                name: "RATE_LIMIT_REGISTER_IP_CAPACITY",
+                ..
+            }
+        ));
     }
 }
