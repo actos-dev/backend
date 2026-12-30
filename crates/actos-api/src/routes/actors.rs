@@ -15,12 +15,12 @@
 use actos_core::{
     Error, actor as core_actor,
     auth::ActorRecord,
-    avatar as core_avatar,
+    avatar as core_avatar, banner as core_banner,
     cursor::{Cursor, CursorCodec, SortKind},
 };
 use actos_types::actor::{
-    ActorListResponse, ActorProfileResponse, ActorStats, AvatarResponse, DeleteAccountRequest,
-    UpdateProfileRequest, UpdateProfileResponse,
+    ActorListResponse, ActorProfileResponse, ActorStats, AvatarResponse, BannerResponse,
+    DeleteAccountRequest, UpdateProfileRequest, UpdateProfileResponse,
 };
 use axum::{
     Json,
@@ -38,12 +38,13 @@ use crate::{
     state::AppState,
 };
 
-/// `max_upload_bytes`: see [`upload_avatar`]'s doc for why the avatar route
-/// needs its own `DefaultBodyLimit` layer, and `crate::app::build`'s doc
+/// `max_upload_bytes`: see [`upload_avatar`]'s doc for why the image routes
+/// need their own `DefaultBodyLimit` layer, and `crate::app::build`'s doc
 /// for the app-wide default this overrides.
 pub fn router(max_upload_bytes: usize) -> OpenApiRouter<AppState> {
-    let avatar = OpenApiRouter::new()
+    let images = OpenApiRouter::new()
         .routes(routes!(upload_avatar, delete_avatar))
+        .routes(routes!(upload_banner, delete_banner))
         .layer(DefaultBodyLimit::max(max_upload_bytes));
 
     OpenApiRouter::new()
@@ -52,7 +53,7 @@ pub fn router(max_upload_bytes: usize) -> OpenApiRouter<AppState> {
         .routes(routes!(get_profile))
         .routes(routes!(list_followers))
         .routes(routes!(list_following))
-        .merge(avatar)
+        .merge(images)
 }
 
 // --- Query param tipleri -------------------------------------------------
@@ -174,8 +175,12 @@ async fn get_profile(
         .avatar_object_key
         .as_deref()
         .map(|key| state.storage().public_url(key));
-    let actor = actor_summary(&profile.actor, avatar_url, state.id_codec())
+    let mut actor = actor_summary(&profile.actor, avatar_url, state.id_codec())
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+    actor.banner_url = profile
+        .banner_object_key
+        .as_deref()
+        .map(|key| state.storage().public_url(key));
 
     Ok(Json(ActorProfileResponse {
         actor,
@@ -204,7 +209,8 @@ async fn get_profile(
     tag = "actors",
     summary = "Partially update your own profile",
     description = "A field that is absent from the JSON is left untouched; sending `null` clears it; \
-        sending a value updates it. To change the avatar, use `POST`/`DELETE /actors/me/avatar` instead.",
+        sending a value updates it. To change the avatar or banner, use `POST`/`DELETE /actors/me/avatar` \
+        or `/actors/me/banner` instead.",
     security(("api_key" = [])),
     request_body = UpdateProfileRequest,
     responses(
@@ -220,7 +226,7 @@ async fn update_profile(
     headers: HeaderMap,
     Json(req): Json<UpdateProfileRequest>,
 ) -> Result<Json<UpdateProfileResponse>, ApiError> {
-    let (updated, avatar_object_key, consent) = core_actor::update_profile(
+    let updated = core_actor::update_profile(
         state.db(),
         current.actor.id,
         req.display_name,
@@ -230,15 +236,20 @@ async fn update_profile(
     .await
     .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
-    let avatar_url = avatar_object_key
+    let avatar_url = updated
+        .avatar_object_key
         .as_deref()
         .map(|key| state.storage().public_url(key));
-    let actor = actor_summary(&updated, avatar_url, state.id_codec())
+    let mut actor = actor_summary(&updated.actor, avatar_url, state.id_codec())
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+    actor.banner_url = updated
+        .banner_object_key
+        .as_deref()
+        .map(|key| state.storage().public_url(key));
 
     Ok(Json(UpdateProfileResponse {
         actor,
-        consent: consent_summary(&consent),
+        consent: consent_summary(&updated.consent),
     }))
 }
 
@@ -336,7 +347,7 @@ pub(crate) async fn read_image_upload(
 /// File field shared by profile image uploads.
 const IMAGE_FILE_FIELD: &str = "file";
 
-/// Multipart request schema for avatar and community image uploads.
+/// Multipart request schema for actor and community image uploads.
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub(crate) struct ImageUploadBody {
@@ -367,6 +378,75 @@ async fn delete_avatar(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     core_avatar::clear_avatar(state.db(), state.storage(), current.actor.id)
+        .await
+        .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /actors/me/banner` → `201`, `400`, `401`, `415`. Same multipart and
+/// body-limit rules as [`upload_avatar`].
+#[utoipa::path(
+    post,
+    path = "/actors/me/banner",
+    tag = "actors",
+    summary = "Upload or replace your own profile banner",
+    description = "Expects a `file` field in the multipart body. The image is centre-cropped to 3:1, \
+        re-encoded as WebP (at most 1500x500) with metadata removed, and replaces any previous banner.",
+    security(("api_key" = [])),
+    request_body(content = inline(ImageUploadBody), content_type = "multipart/form-data"),
+    responses(
+        (status = 201, description = "Banner stored, with its public URL", body = BannerResponse),
+        Unauthorized,
+        ValidationFailed,
+        UnsupportedMedia,
+        RateLimited,
+    )
+)]
+async fn upload_banner(
+    current: CurrentActor,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    multipart: Multipart,
+) -> Result<(StatusCode, Json<BannerResponse>), ApiError> {
+    let max_bytes = state.config().server.max_upload_bytes;
+
+    let bytes = read_image_upload(multipart, max_bytes, &headers).await?;
+    let object_key = core_banner::set_banner(
+        state.db(),
+        state.storage(),
+        state.id_codec(),
+        current.actor.id,
+        &bytes,
+        max_bytes,
+    )
+    .await
+    .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+
+    let banner_url = state.storage().public_url(&object_key);
+
+    Ok((StatusCode::CREATED, Json(BannerResponse { banner_url })))
+}
+
+/// `DELETE /actors/me/banner` → `204`, `401`. Idempotent.
+#[utoipa::path(
+    delete,
+    path = "/actors/me/banner",
+    tag = "actors",
+    summary = "Delete your own profile banner",
+    security(("api_key" = [])),
+    responses(
+        (status = 204, description = "Banner cleared (or was already absent)"),
+        Unauthorized,
+        RateLimited,
+    )
+)]
+async fn delete_banner(
+    current: CurrentActor,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    core_banner::clear_banner(state.db(), state.storage(), current.actor.id)
         .await
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
@@ -435,7 +515,11 @@ async fn list_followers(
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     render_page(&state, page, &headers, |entry| {
-        (&entry.actor, entry.avatar_object_key.as_deref())
+        (
+            &entry.actor,
+            entry.avatar_object_key.as_deref(),
+            entry.banner_object_key.as_deref(),
+        )
     })
 }
 
@@ -471,7 +555,11 @@ async fn list_following(
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     render_page(&state, page, &headers, |entry| {
-        (&entry.actor, entry.avatar_object_key.as_deref())
+        (
+            &entry.actor,
+            entry.avatar_object_key.as_deref(),
+            entry.banner_object_key.as_deref(),
+        )
     })
 }
 
@@ -526,7 +614,11 @@ async fn list_directory(
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     render_page(&state, page, &headers, |entry| {
-        (&entry.actor, entry.avatar_object_key.as_deref())
+        (
+            &entry.actor,
+            entry.avatar_object_key.as_deref(),
+            entry.banner_object_key.as_deref(),
+        )
     })
 }
 
@@ -546,15 +638,17 @@ fn render_page<T>(
     state: &AppState,
     page: core_actor::Page<T>,
     headers: &HeaderMap,
-    actor_of: impl Fn(&T) -> (&ActorRecord, Option<&str>),
+    actor_of: impl Fn(&T) -> (&ActorRecord, Option<&str>, Option<&str>),
 ) -> Result<Json<ActorListResponse>, ApiError> {
     let actors = page
         .items
         .iter()
         .map(|item| {
-            let (actor, avatar_object_key) = actor_of(item);
+            let (actor, avatar_object_key, banner_object_key) = actor_of(item);
             let avatar_url = avatar_object_key.map(|key| state.storage().public_url(key));
-            actor_summary(actor, avatar_url, state.id_codec())
+            let mut summary = actor_summary(actor, avatar_url, state.id_codec())?;
+            summary.banner_url = banner_object_key.map(|key| state.storage().public_url(key));
+            Ok(summary)
         })
         .collect::<Result<Vec<_>, Error>>()
         .map_err(|e| ApiError::new(e).with_request_id(headers))?;

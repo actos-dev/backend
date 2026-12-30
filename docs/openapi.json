@@ -90,6 +90,13 @@
               "null"
             ]
           },
+          "banner_url": {
+            "description": "Public URL of the 3:1 profile banner, built like `avatar_url`.\n\nPopulated on profiles, `/auth/whoami`, profile updates, follower and\nfollowing lists and the actor directory. Always `None` on other\nembedded summaries (authors, search, notifications, community members):\nread the profile to get the banner.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "bio": {
             "type": [
               "string",
@@ -331,6 +338,19 @@
           "username",
           "reason",
           "banned_at"
+        ],
+        "type": "object"
+      },
+      "BannerResponse": {
+        "description": "Response body of `POST /actors/me/banner`.",
+        "properties": {
+          "banner_url": {
+            "description": "The public URL of the newly-stored banner.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "banner_url"
         ],
         "type": "object"
       },
@@ -2685,7 +2705,7 @@
         ]
       },
       "patch": {
-        "description": "A field that is absent from the JSON is left untouched; sending `null` clears it; sending a value updates it. To change the avatar, use `POST`/`DELETE /actors/me/avatar` instead.",
+        "description": "A field that is absent from the JSON is left untouched; sending `null` clears it; sending a value updates it. To change the avatar or banner, use `POST`/`DELETE /actors/me/avatar` or `/actors/me/banner` instead.",
         "operationId": "update_profile",
         "requestBody": {
           "content": {
@@ -2855,7 +2875,7 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "description": "Multipart request schema for avatar and community image uploads.",
+                "description": "Multipart request schema for actor and community image uploads.",
                 "properties": {
                   "file": {
                     "description": "The image file to upload. Accepted formats: jpeg,\npng, gif, webp (detected by magic bytes; the extension and\n`Content-Type` are not trusted).",
@@ -2960,6 +2980,191 @@
           }
         ],
         "summary": "Upload or replace your own avatar",
+        "tags": [
+          "actors"
+        ]
+      }
+    },
+    "/actors/me/banner": {
+      "delete": {
+        "operationId": "delete_banner",
+        "responses": {
+          "204": {
+            "description": "Banner cleared (or was already absent)"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No credentials were presented, or the API key is invalid"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "retry-after": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-limit": {
+                "description": "Requests allowed per window for this scope",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-reset": {
+                "description": "Seconds until the window resets",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Delete your own profile banner",
+        "tags": [
+          "actors"
+        ]
+      },
+      "post": {
+        "description": "Expects a `file` field in the multipart body. The image is centre-cropped to 3:1, re-encoded as WebP (at most 1500x500) with metadata removed, and replaces any previous banner.",
+        "operationId": "upload_banner",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "description": "Multipart request schema for actor and community image uploads.",
+                "properties": {
+                  "file": {
+                    "description": "The image file to upload. Accepted formats: jpeg,\npng, gif, webp (detected by magic bytes; the extension and\n`Content-Type` are not trusted).",
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BannerResponse"
+                }
+              }
+            },
+            "description": "Banner stored, with its public URL"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed validation"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No credentials were presented, or the API key is invalid"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Uploaded file was rejected (type, size, or content validation)"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "retry-after": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-limit": {
+                "description": "Requests allowed per window for this scope",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "x-ratelimit-reset": {
+                "description": "Seconds until the window resets",
+                "schema": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Upload or replace your own profile banner",
         "tags": [
           "actors"
         ]
@@ -6800,7 +7005,7 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "description": "Multipart request schema for avatar and community image uploads.",
+                "description": "Multipart request schema for actor and community image uploads.",
                 "properties": {
                   "file": {
                     "description": "The image file to upload. Accepted formats: jpeg,\npng, gif, webp (detected by magic bytes; the extension and\n`Content-Type` are not trusted).",
@@ -7286,7 +7491,7 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "description": "Multipart request schema for avatar and community image uploads.",
+                "description": "Multipart request schema for actor and community image uploads.",
                 "properties": {
                   "file": {
                     "description": "The image file to upload. Accepted formats: jpeg,\npng, gif, webp (detected by magic bytes; the extension and\n`Content-Type` are not trusted).",

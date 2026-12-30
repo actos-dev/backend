@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            actors.id,\n            actors.username,\n            actors.actor_type AS \"actor_type: ActorType\",\n            actors.display_name,\n            actors.bio,\n            actors.created_at,\n            actors.avatar_object_key,\n            follows.created_at AS followed_at\n        FROM follows\n        JOIN actors ON actors.id = follows.follower_actor_id\n        WHERE follows.followed_actor_id = $1\n          AND actors.deleted_at IS NULL\n          AND (\n              $2::timestamptz IS NULL\n              OR (follows.created_at, follows.follower_actor_id) < ($2::timestamptz, $3::bigint)\n          )\n        ORDER BY follows.created_at DESC, follows.follower_actor_id DESC\n        LIMIT $4\n        ",
+  "query": "\n        SELECT\n            actors.id,\n            actors.username,\n            actors.actor_type AS \"actor_type: ActorType\",\n            actors.display_name,\n            actors.bio,\n            actors.created_at,\n            actors.avatar_object_key,\n            actors.banner_object_key,\n            follows.created_at AS followed_at\n        FROM follows\n        JOIN actors ON actors.id = follows.follower_actor_id\n        WHERE follows.followed_actor_id = $1\n          AND actors.deleted_at IS NULL\n          AND (\n              $2::timestamptz IS NULL\n              OR (follows.created_at, follows.follower_actor_id) < ($2::timestamptz, $3::bigint)\n          )\n        ORDER BY follows.created_at DESC, follows.follower_actor_id DESC\n        LIMIT $4\n        ",
   "describe": {
     "columns": [
       {
@@ -97,6 +97,17 @@
       },
       {
         "ordinal": 7,
+        "name": "banner_object_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "banner_object_key"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "followed_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -123,8 +134,9 @@
       true,
       false,
       true,
+      true,
       false
     ]
   },
-  "hash": "4bb760e9722e8a6b4681670bb79b55e74b53a2d76653ab5fe648f4f4b941c0b7"
+  "hash": "c7647989ceafb05fcf151c42c5795db8a105d447e44e5511e16faeabd0cf5c17"
 }

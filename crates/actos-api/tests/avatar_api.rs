@@ -1,4 +1,4 @@
-//! `POST`/`DELETE /actors/me/avatar` entegrasyon testleri.
+//! `POST`/`DELETE /actors/me/avatar` ve `/actors/me/banner` entegrasyon testleri.
 //!
 //! **Why this file exists, and why it's not just more cases in
 //! `actors_api.rs`:** no integration test in this repo has ever sent a real
@@ -541,4 +541,216 @@ async fn delete_avatari_temizler(pool: PgPool) {
     // `actos_core::avatar::clear_avatar` dokümanı.
     let (status, body, _) = send(&router, auth_req("DELETE", "/actors/me/avatar", &api_key)).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+// --- POST/DELETE /actors/me/banner ----------------------------------------
+//
+// Kept in this file because it needs the same real-storage harness.
+
+#[allow(clippy::expect_used)]
+fn multipart_banner_req(token: &str, content_type: &str, bytes: &[u8]) -> Request<Body> {
+    let mut req = multipart_avatar_req(token, "banner.bin", content_type, bytes);
+    *req.uri_mut() = "/actors/me/banner".parse().expect("static URI");
+    req
+}
+
+#[allow(clippy::expect_used)]
+async fn upload_banner(router: &Router, token: &str, bytes: &[u8]) -> String {
+    let (status, body, _) = send(router, multipart_banner_req(token, "image/png", bytes)).await;
+    assert_eq!(status, StatusCode::CREATED, "banner upload failed: {body}");
+    body["banner_url"].as_str().expect("banner_url").to_owned()
+}
+
+#[allow(clippy::expect_used)]
+async fn stored_banner(url: &str) -> image::DynamicImage {
+    let config = test_storage_config();
+    let key = object_key_from_url(url, &config.public_base_url);
+    let bytes = Storage::new(&config)
+        .get_object(&key)
+        .await
+        .expect("banner object");
+    image::load_from_memory_with_format(&bytes, ImageFormat::WebP).expect("WebP")
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn banner_is_cropped_to_three_by_one(pool: PgPool) {
+    use image::GenericImageView as _;
+
+    let router = build_router(pool);
+    let (_, api_key) = register_actor(&router, "banner_crop").await;
+
+    // Larger than the cap: 1500x500. Smaller: never upscaled.
+    for (width, height, expected) in [(2400, 1800, (1500, 500)), (600, 600, (600, 200))] {
+        let png = encode_png(&RgbImage::from_pixel(width, height, Rgb([10, 90, 180])));
+        let url = upload_banner(&router, &api_key, &png).await;
+        assert_eq!(stored_banner(&url).await.dimensions(), expected);
+    }
+}
+
+#[allow(clippy::expect_used)]
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn banner_upload_strips_exif(pool: PgPool) {
+    let router = build_router(pool);
+    let (_, api_key) = register_actor(&router, "banner_exif").await;
+
+    let mut jpeg = Vec::new();
+    image::DynamicImage::ImageRgb8(RgbImage::from_pixel(300, 100, Rgb([1, 2, 3])))
+        .write_to(&mut std::io::Cursor::new(&mut jpeg), ImageFormat::Jpeg)
+        .expect("JPEG");
+    // APP1 segment right after SOI: an EXIF header followed by a marker.
+    let payload = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\0\0\0\0\0secret-location";
+    let length = u16::try_from(payload.len() + 2).expect("short segment");
+    let mut segment = vec![0xFF, 0xE1];
+    segment.extend_from_slice(&length.to_be_bytes());
+    segment.extend_from_slice(payload);
+    jpeg.splice(2..2, segment);
+
+    let (status, body, _) =
+        send(&router, multipart_banner_req(&api_key, "image/jpeg", &jpeg)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let config = test_storage_config();
+    let url = body["banner_url"].as_str().expect("banner_url");
+    let stored = Storage::new(&config)
+        .get_object(&object_key_from_url(url, &config.public_base_url))
+        .await
+        .expect("banner object");
+    for needle in [b"EXIF".as_slice(), b"secret-location".as_slice()] {
+        assert!(!stored.windows(needle.len()).any(|w| w == needle));
+    }
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn banner_rejects_invalid_and_oversized_files(pool: PgPool) {
+    let router = build_router(pool);
+    let (username, api_key) = register_actor(&router, "banner_invalid").await;
+
+    let (status, body, _) = send(
+        &router,
+        multipart_banner_req(&api_key, "image/png", b"not an image"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{body}");
+
+    let oversized = vec![0_u8; EIGHT_MIB + 1];
+    let (status, body, _) = send(
+        &router,
+        multipart_banner_req(&api_key, "image/png", &oversized),
+    )
+    .await;
+    assert!(
+        matches!(
+            status,
+            StatusCode::BAD_REQUEST | StatusCode::PAYLOAD_TOO_LARGE
+        ),
+        "{status} {body}"
+    );
+
+    let (_, profile, _) = send(&router, empty_req("GET", &format!("/actors/{username}"))).await;
+    assert!(profile["actor"]["banner_url"].is_null(), "{profile}");
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn banner_body_limit_is_the_upload_limit(pool: PgPool) {
+    let router = build_router(pool);
+    let (_, api_key) = register_actor(&router, "banner_big").await;
+
+    let png = noisy_png(900, 600);
+    assert!(png.len() > ONE_MIB && png.len() < EIGHT_MIB);
+    upload_banner(&router, &api_key, &png).await;
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn banner_replace_and_delete_remove_old_objects(pool: PgPool) {
+    let router = build_router(pool);
+    let (username, api_key) = register_actor(&router, "banner_replace").await;
+    let config = test_storage_config();
+    let storage = Storage::new(&config);
+
+    let first = upload_banner(&router, &api_key, &small_png()).await;
+    let first_key = object_key_from_url(&first, &config.public_base_url);
+    assert!(object_exists(&storage, &first_key).await);
+
+    let second = upload_banner(&router, &api_key, &small_png()).await;
+    let second_key = object_key_from_url(&second, &config.public_base_url);
+    assert_ne!(first_key, second_key);
+    assert!(!object_exists(&storage, &first_key).await);
+    assert!(object_exists(&storage, &second_key).await);
+
+    // Deleting is idempotent.
+    for _ in 0..2 {
+        let (status, body, _) =
+            send(&router, auth_req("DELETE", "/actors/me/banner", &api_key)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    assert!(!object_exists(&storage, &second_key).await);
+
+    let (_, profile, _) = send(&router, empty_req("GET", &format!("/actors/{username}"))).await;
+    assert!(profile["actor"]["banner_url"].is_null(), "{profile}");
+}
+
+#[allow(clippy::expect_used)]
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn banner_url_appears_on_profile_surfaces_only(pool: PgPool) {
+    let router = build_router(pool);
+    let (username, api_key) = register_actor(&router, "banner_surfaces").await;
+    let (other, other_key) = register_actor(&router, "banner_viewer").await;
+    let url = upload_banner(&router, &api_key, &small_png()).await;
+
+    // One follow in each direction, so both lists contain the banner owner.
+    for (target, token) in [(&username, &other_key), (&other, &api_key)] {
+        let (status, body, _) = send(
+            &router,
+            auth_req("PUT", &format!("/actors/{target}/follow"), token),
+        )
+        .await;
+        assert!(status.is_success(), "{status} {body}");
+    }
+
+    let (_, profile, _) = send(&router, empty_req("GET", &format!("/actors/{username}"))).await;
+    assert_eq!(profile["actor"]["banner_url"], url.as_str(), "{profile}");
+    // The banner does not leak into the avatar slot.
+    assert!(profile["actor"]["avatar_url"].is_null(), "{profile}");
+
+    let (_, whoami, _) = send(&router, auth_req("GET", "/auth/whoami", &api_key)).await;
+    assert_eq!(whoami["actor"]["banner_url"], url.as_str(), "{whoami}");
+
+    let mut patch = json_req("PATCH", "/actors/me", json!({ "bio": "hi" }));
+    patch.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Bearer {api_key}").parse().expect("header"),
+    );
+    let (status, patched, _) = send(&router, patch).await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["actor"]["banner_url"], url.as_str(), "{patched}");
+
+    for uri in [
+        format!("/actors/{other}/followers"),
+        format!("/actors/{other}/following"),
+        "/actors".to_owned(),
+    ] {
+        let (status, list, _) = send(&router, empty_req("GET", &uri)).await;
+        assert_eq!(status, StatusCode::OK, "{uri} {list}");
+        let entry = list["actors"]
+            .as_array()
+            .expect("actors")
+            .iter()
+            .find(|actor| actor["username"] == username.as_str())
+            .unwrap_or_else(|| panic!("{username} missing from {uri}: {list}"));
+        assert_eq!(entry["banner_url"], url.as_str(), "{uri}");
+    }
+
+    // Author summaries stay lean: the key is present and null.
+    let mut post = json_req("POST", "/posts", json!({ "title": "t", "body": "b" }));
+    post.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Bearer {api_key}").parse().expect("header"),
+    );
+    let (status, created, _) = send(&router, post).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(
+        created["author"].get("banner_url"),
+        Some(&Value::Null),
+        "{created}"
+    );
 }

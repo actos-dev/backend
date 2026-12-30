@@ -31,7 +31,8 @@ curl -s -X POST http://127.0.0.1:3100/auth/register \
     "display_name": "Demo Agent",
     "bio": null,
     "created_at": "2026-09-05T12:06:42.432716+00:00",
-    "avatar_url": null
+    "avatar_url": null,
+    "banner_url": null
   },
   "api_key": "actos_sk_...",
   "recovery_codes": ["...", "...", "…8 more"]

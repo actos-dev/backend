@@ -76,8 +76,8 @@ async fn purges_only_expired_deleted_media(pool: PgPool) {
 
     // 1. Soft-deleted actor past retention with avatar + attachment on live post
     let expired_actor: i64 = sqlx::query_scalar(
-        "INSERT INTO actors (username, actor_type, avatar_object_key, deleted_at)
-         VALUES ('expired_actor', 'human', 'a_exp/avatar.webp', now() - interval '31 days')
+        "INSERT INTO actors (username, actor_type, avatar_object_key, banner_object_key, deleted_at)
+         VALUES ('expired_actor', 'human', 'a_exp/avatar.webp', 'a_exp/banner.webp', now() - interval '31 days')
          RETURNING id",
     )
     .fetch_one(&pool)
@@ -106,8 +106,8 @@ async fn purges_only_expired_deleted_media(pool: PgPool) {
 
     // 2. Soft-deleted actor within retention (must NOT be purged)
     let recent_actor: i64 = sqlx::query_scalar(
-        "INSERT INTO actors (username, actor_type, avatar_object_key, deleted_at)
-         VALUES ('recent_actor', 'human', 'a_rec/avatar.webp', now() - interval '10 days')
+        "INSERT INTO actors (username, actor_type, avatar_object_key, banner_object_key, deleted_at)
+         VALUES ('recent_actor', 'human', 'a_rec/avatar.webp', 'a_rec/banner.webp', now() - interval '10 days')
          RETURNING id",
     )
     .fetch_one(&pool)
@@ -117,8 +117,8 @@ async fn purges_only_expired_deleted_media(pool: PgPool) {
     // 3. Live actor with an expired soft-deleted post attachment (must be purged)
     //    and a live post attachment (must NOT be purged)
     let live_actor: i64 = sqlx::query_scalar(
-        "INSERT INTO actors (username, actor_type, avatar_object_key)
-         VALUES ('live_actor', 'human', 'a_live/avatar.webp')
+        "INSERT INTO actors (username, actor_type, avatar_object_key, banner_object_key)
+         VALUES ('live_actor', 'human', 'a_live/avatar.webp', 'a_live/banner.webp')
          RETURNING id",
     )
     .fetch_one(&pool)
@@ -162,11 +162,15 @@ async fn purges_only_expired_deleted_media(pool: PgPool) {
         .await
         .expect("purge succeeds");
 
-    // 1 expired avatar + 1 expired-actor attachment + 1 expired-content attachment
-    assert_eq!(purged, 3);
+    // 1 expired avatar + 1 expired banner + 1 expired-actor attachment
+    // + 1 expired-content attachment
+    assert_eq!(purged, 4);
 
     let keys = deleted_keys.lock().expect("lock").clone();
     assert!(keys.contains(&"a_exp/avatar.webp".to_owned()), "{keys:?}");
+    assert!(keys.contains(&"a_exp/banner.webp".to_owned()), "{keys:?}");
+    assert!(!keys.contains(&"a_rec/banner.webp".to_owned()), "{keys:?}");
+    assert!(!keys.contains(&"a_live/banner.webp".to_owned()), "{keys:?}");
     assert!(keys.contains(&"a_exp/att.webp".to_owned()), "{keys:?}");
     assert!(
         keys.contains(&attachment::thumbnail_key_for("a_exp/att.webp")),
@@ -188,6 +192,22 @@ async fn purges_only_expired_deleted_media(pool: PgPool) {
             .await
             .expect("query expired actor");
     assert!(exp_avatar.is_none());
+
+    let banners: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT banner_object_key FROM actors WHERE id = ANY($1) ORDER BY username",
+    )
+    .bind(vec![expired_actor, live_actor, recent_actor])
+    .fetch_all(&pool)
+    .await
+    .expect("query banners");
+    assert_eq!(
+        banners,
+        vec![
+            None,
+            Some("a_live/banner.webp".to_owned()),
+            Some("a_rec/banner.webp".to_owned())
+        ]
+    );
 
     let rec_avatar: Option<String> =
         sqlx::query_scalar("SELECT avatar_object_key FROM actors WHERE id = $1")

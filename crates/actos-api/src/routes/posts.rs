@@ -266,6 +266,7 @@ pub(crate) fn masked_actor_summary(
         created_at: actor.created_at.to_rfc3339(),
         // Silinmiş yazarın avatarı diğer profil alanları gibi maskelenir.
         avatar_url: None,
+        banner_url: None,
     })
 }
 

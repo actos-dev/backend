@@ -82,6 +82,7 @@ pub struct Profile {
     /// `actors.avatar_object_key` — bkz. `ActorRecord`'un neden bunu
     /// taşımadığı üzerine `actos_core::auth::AuthenticatedActor` dokümanı.
     pub avatar_object_key: Option<String>,
+    pub banner_object_key: Option<String>,
     pub post_count: i64,
     pub comment_count: i64,
     pub total_score: i64,
@@ -98,6 +99,7 @@ struct ProfileRow {
     bio: Option<String>,
     created_at: DateTime<Utc>,
     avatar_object_key: Option<String>,
+    banner_object_key: Option<String>,
     deleted_at: Option<DateTime<Utc>>,
     post_count: i64,
     comment_count: i64,
@@ -155,6 +157,7 @@ pub async fn get_profile(
             actors.bio,
             actors.created_at,
             actors.avatar_object_key,
+            actors.banner_object_key,
             actors.deleted_at,
             COUNT(contents.id) FILTER (
                 WHERE contents.content_type = 'post' AND contents.deleted_at IS NULL
@@ -211,6 +214,7 @@ pub async fn get_profile(
             created_at: row.created_at,
         },
         avatar_object_key: row.avatar_object_key,
+        banner_object_key: row.banner_object_key,
         post_count: row.post_count,
         comment_count: row.comment_count,
         total_score: row.total_score,
@@ -251,8 +255,8 @@ pub async fn get_profile(
 /// tutarsızlığı sayıp [`Error::Internal`] dönüyoruz (bkz. `routes/auth.rs`
 /// `whoami`'deki aynı gerekçe).
 ///
-/// Dönüş: `(güncellenmiş actor, güncel avatar_object_key)` — ikincisi ayrı
-/// çünkü `ActorRecord` avatar taşımıyor (bkz. `crate::auth::
+/// Dönüş: [`UpdatedProfile`]. Görsel anahtarları ayrı alanlar çünkü
+/// `ActorRecord` avatar/banner taşımıyor (bkz. `crate::auth::
 /// AuthenticatedActor` üzerindeki gerekçe). `RETURNING` her zaman satırın
 /// güncel hâlini verdiği için çağıranın (`crate::routes::actors::
 /// update_profile`) `avatar_url`'i yeniden hesaplayabilmesi için ayrıca bir
@@ -268,7 +272,7 @@ pub async fn update_profile(
     display_name: Option<Option<String>>,
     bio: Option<Option<String>>,
     ai_training_opt_in: Option<bool>,
-) -> Result<(ActorRecord, Option<String>, ConsentRecord)> {
+) -> Result<UpdatedProfile> {
     let display_name = validate_optional_update(display_name, text::validate_display_name)?;
     let bio = validate_optional_update(bio, text::validate_bio)?;
 
@@ -301,6 +305,7 @@ pub async fn update_profile(
             bio,
             created_at,
             avatar_object_key,
+            banner_object_key,
             terms_version,
             terms_accepted_at,
             ai_training_opt_in,
@@ -323,8 +328,8 @@ pub async fn update_profile(
         ))
     })?;
 
-    Ok((
-        ActorRecord {
+    Ok(UpdatedProfile {
+        actor: ActorRecord {
             id: row.id,
             username: row.username,
             actor_type: row.actor_type,
@@ -332,14 +337,24 @@ pub async fn update_profile(
             bio: row.bio,
             created_at: row.created_at,
         },
-        row.avatar_object_key,
-        ConsentRecord {
+        avatar_object_key: row.avatar_object_key,
+        banner_object_key: row.banner_object_key,
+        consent: ConsentRecord {
             terms_version: row.terms_version,
             terms_accepted_at: row.terms_accepted_at,
             ai_training_opt_in: row.ai_training_opt_in,
             ai_training_opt_in_updated_at: row.ai_training_opt_in_updated_at,
         },
-    ))
+    })
+}
+
+/// [`update_profile`] sonucu: yazma sonrası satırın güncel hâli.
+#[derive(Debug, Clone)]
+pub struct UpdatedProfile {
+    pub actor: ActorRecord,
+    pub avatar_object_key: Option<String>,
+    pub banner_object_key: Option<String>,
+    pub consent: ConsentRecord,
 }
 
 struct UpdateProfileRow {
@@ -350,6 +365,7 @@ struct UpdateProfileRow {
     bio: Option<String>,
     created_at: DateTime<Utc>,
     avatar_object_key: Option<String>,
+    banner_object_key: Option<String>,
     terms_version: Option<String>,
     terms_accepted_at: Option<DateTime<Utc>>,
     ai_training_opt_in: bool,
@@ -579,6 +595,7 @@ pub struct FollowEntry {
     /// Bkz. [`Profile::avatar_object_key`] üzerindeki gerekçe — aynı sebeple
     /// `ActorRecord`'un değil, bu satıra özel bir alan.
     pub avatar_object_key: Option<String>,
+    pub banner_object_key: Option<String>,
     pub followed_at: DateTime<Utc>,
 }
 
@@ -590,6 +607,7 @@ struct FollowRow {
     bio: Option<String>,
     created_at: DateTime<Utc>,
     avatar_object_key: Option<String>,
+    banner_object_key: Option<String>,
     followed_at: DateTime<Utc>,
 }
 
@@ -605,6 +623,7 @@ impl FollowRow {
                 created_at: self.created_at,
             },
             avatar_object_key: self.avatar_object_key,
+            banner_object_key: self.banner_object_key,
             followed_at: self.followed_at,
         }
     }
@@ -640,6 +659,7 @@ pub async fn list_followers(
             actors.bio,
             actors.created_at,
             actors.avatar_object_key,
+            actors.banner_object_key,
             follows.created_at AS followed_at
         FROM follows
         JOIN actors ON actors.id = follows.follower_actor_id
@@ -696,6 +716,7 @@ pub async fn list_following(
             actors.bio,
             actors.created_at,
             actors.avatar_object_key,
+            actors.banner_object_key,
             follows.created_at AS followed_at
         FROM follows
         JOIN actors ON actors.id = follows.followed_actor_id
@@ -738,6 +759,7 @@ pub async fn list_following(
 pub struct DirectoryEntry {
     pub actor: ActorRecord,
     pub avatar_object_key: Option<String>,
+    pub banner_object_key: Option<String>,
 }
 
 struct DirectoryRow {
@@ -748,6 +770,7 @@ struct DirectoryRow {
     bio: Option<String>,
     created_at: DateTime<Utc>,
     avatar_object_key: Option<String>,
+    banner_object_key: Option<String>,
 }
 
 /// `GET /actors?type=...&sort=new`: keşif dizini, en yeni kayıt önce.
@@ -775,7 +798,7 @@ pub async fn list_directory(
     let rows = sqlx::query_as!(
         DirectoryRow,
         r#"
-        SELECT id, username, actor_type AS "actor_type: ActorType", display_name, bio, created_at, avatar_object_key
+        SELECT id, username, actor_type AS "actor_type: ActorType", display_name, bio, created_at, avatar_object_key, banner_object_key
         FROM actors
         WHERE deleted_at IS NULL
           AND ($1::actor_type IS NULL OR actor_type = $1)
@@ -811,6 +834,7 @@ pub async fn list_directory(
                 created_at: row.created_at,
             },
             avatar_object_key: row.avatar_object_key,
+            banner_object_key: row.banner_object_key,
         },
     ))
 }

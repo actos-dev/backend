@@ -26,6 +26,11 @@ struct ExpiredAvatarRow {
     avatar_object_key: String,
 }
 
+struct ExpiredBannerRow {
+    id: i64,
+    banner_object_key: String,
+}
+
 struct ExpiredAttachmentRow {
     id: i64,
     object_key: String,
@@ -49,7 +54,7 @@ fn is_not_found_error(msg: &str) -> bool {
     lower.contains("nosuchkey") || lower.contains("not found") || lower.contains("404")
 }
 
-/// Purges avatars of soft-deleted actors and attachments belonging to
+/// Purges avatars and banners of soft-deleted actors and attachments belonging to
 /// soft-deleted contents or soft-deleted actors older than `retention_days`.
 /// Also retries eligible community profile media deletions.
 ///
@@ -133,6 +138,38 @@ async fn purge_with_lock(
             "#,
             row.id,
             row.avatar_object_key,
+        )
+        .execute(&mut *conn)
+        .await?;
+
+        purged += updated.rows_affected();
+    }
+
+    let expired_banners = sqlx::query_as!(
+        ExpiredBannerRow,
+        r#"
+        SELECT id, banner_object_key AS "banner_object_key!"
+        FROM actors
+        WHERE deleted_at IS NOT NULL
+          AND deleted_at < now() - make_interval(days => $1)
+          AND banner_object_key IS NOT NULL
+        "#,
+        days,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+
+    for row in expired_banners {
+        delete_object_idempotent(storage, &row.banner_object_key).await?;
+
+        let updated = sqlx::query!(
+            r#"
+            UPDATE actors
+            SET banner_object_key = NULL
+            WHERE id = $1 AND banner_object_key = $2
+            "#,
+            row.id,
+            row.banner_object_key,
         )
         .execute(&mut *conn)
         .await?;

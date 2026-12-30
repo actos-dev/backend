@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, banner_object_key AS \"banner_object_key!\"\n        FROM actors\n        WHERE deleted_at IS NOT NULL\n          AND deleted_at < now() - make_interval(days => $1)\n          AND banner_object_key IS NOT NULL\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "banner_object_key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "banner_object_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "b1702218a767451c97a452228f9a16eb7706b7ad6efd9e851e3b9a4e9510ec9f"
+}
