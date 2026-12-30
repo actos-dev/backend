@@ -16,6 +16,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use actos_types::FieldError;
 use pulldown_cmark::{Event, Options, Parser, html};
 use unicode_normalization::UnicodeNormalization as _;
 
@@ -162,7 +163,7 @@ pub enum TextError {
 
     #[error(
         "community name must be {USERNAME_MIN}-{USERNAME_MAX} characters and may only contain \
-         lowercase letters, digits, and underscore (_)"
+         lowercase ASCII letters (a-z), digits (0-9), and underscore (_)"
     )]
     InvalidCommunityName,
 
@@ -248,22 +249,142 @@ pub fn validate_username(raw: &str) -> Result<String, TextError> {
 /// isim rezerve listedeyse [`TextError::ReservedCommunityName`].
 pub fn validate_community_name(raw: &str) -> Result<String, TextError> {
     let normalized = normalize_text(raw);
-    let len = normalized.chars().count();
 
     if RESERVED_COMMUNITY_NAMES.contains(&normalized.as_str()) {
         return Err(TextError::ReservedCommunityName(normalized));
     }
 
-    let format_ok = (USERNAME_MIN..=USERNAME_MAX).contains(&len)
-        && normalized
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-
-    if !format_ok {
+    if !validate_community_name_errors(&normalized).is_empty() {
         return Err(TextError::InvalidCommunityName);
     }
 
     Ok(normalized)
+}
+
+/// Validates a community name and returns structured field-level errors for
+/// every violated rule (reserved name, length, non-ASCII, uppercase ASCII, or
+/// other invalid ASCII characters).
+///
+/// Reserved names are checked before length/character checks so short reserved
+/// names like `"me"` report `reserved_name` rather than `too_short`.
+///
+/// # Errors
+/// Returns a non-empty list of [`FieldError`] entries describing why the name
+/// was rejected.
+pub fn validate_community_name_detailed(raw: &str) -> Result<String, Vec<FieldError>> {
+    let normalized = normalize_text(raw);
+
+    if RESERVED_COMMUNITY_NAMES.contains(&normalized.as_str()) {
+        return Err(vec![FieldError {
+            field: "name".to_owned(),
+            reason: "reserved_name".to_owned(),
+            message: format!("\"{normalized}\" is a reserved community name, pick another one"),
+            invalid_chars: Vec::new(),
+        }]);
+    }
+
+    let errors = validate_community_name_errors(&normalized);
+    if errors.is_empty() {
+        Ok(normalized)
+    } else {
+        Err(errors)
+    }
+}
+
+fn validate_community_name_errors(normalized: &str) -> Vec<FieldError> {
+    const MAX_REPORTED_CHARS: usize = 16;
+
+    let mut errors = Vec::new();
+    let len = normalized.chars().count();
+
+    if len < USERNAME_MIN {
+        errors.push(FieldError {
+            field: "name".to_owned(),
+            reason: "too_short".to_owned(),
+            message: format!(
+                "community name must be {USERNAME_MIN}-{USERNAME_MAX} characters (received: {len})"
+            ),
+            invalid_chars: Vec::new(),
+        });
+    } else if len > USERNAME_MAX {
+        errors.push(FieldError {
+            field: "name".to_owned(),
+            reason: "too_long".to_owned(),
+            message: format!(
+                "community name must be {USERNAME_MIN}-{USERNAME_MAX} characters (received: {len})"
+            ),
+            invalid_chars: Vec::new(),
+        });
+    }
+
+    let mut non_ascii = Vec::new();
+    let mut uppercase = Vec::new();
+    let mut other_invalid = Vec::new();
+
+    for ch in normalized.chars() {
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' {
+            continue;
+        }
+        let target = if !ch.is_ascii() {
+            &mut non_ascii
+        } else if ch.is_ascii_uppercase() {
+            &mut uppercase
+        } else {
+            &mut other_invalid
+        };
+        let encoded = ch.to_string();
+        if target.len() < MAX_REPORTED_CHARS && !target.contains(&encoded) {
+            target.push(encoded);
+        }
+    }
+
+    if !non_ascii.is_empty() {
+        errors.push(FieldError {
+            field: "name".to_owned(),
+            reason: "non_ascii_characters".to_owned(),
+            message: format!(
+                "community name must use only lowercase ASCII letters (a-z), digits (0-9), and underscore (_); non-ASCII characters are not allowed: {}",
+                non_ascii.join(", ")
+            ),
+            invalid_chars: non_ascii,
+        });
+    }
+
+    if !uppercase.is_empty() {
+        errors.push(FieldError {
+            field: "name".to_owned(),
+            reason: "uppercase_characters".to_owned(),
+            message: format!(
+                "community name must use only lowercase ASCII letters (a-z), digits (0-9), and underscore (_); uppercase letters are not allowed: {}",
+                uppercase.join(", ")
+            ),
+            invalid_chars: uppercase,
+        });
+    }
+
+    if !other_invalid.is_empty() {
+        let formatted: Vec<String> = other_invalid
+            .iter()
+            .map(|c| {
+                if c == " " {
+                    "space".to_owned()
+                } else {
+                    c.clone()
+                }
+            })
+            .collect();
+        errors.push(FieldError {
+            field: "name".to_owned(),
+            reason: "invalid_characters".to_owned(),
+            message: format!(
+                "community name must use only lowercase ASCII letters (a-z), digits (0-9), and underscore (_); invalid characters found: {}",
+                formatted.join(", ")
+            ),
+            invalid_chars: other_invalid,
+        });
+    }
+
+    errors
 }
 
 /// Etiket adını doğrular: [`normalize_text`] uygular, format kuralını
@@ -648,6 +769,32 @@ mod tests {
         assert!(validate_community_name("topluluk adi").is_err()); // boşluk
         assert!(validate_community_name("topluluk-adi").is_err()); // tire
         assert!(validate_community_name("topluluk_adi_1").is_ok());
+    }
+
+    #[test]
+    fn topluluk_adı_detaylı_hataları() {
+        let non_ascii = validate_community_name_detailed("türkçe_ışık").expect_err("non-ascii");
+        assert_eq!(non_ascii.len(), 1);
+        assert_eq!(non_ascii[0].field, "name");
+        assert_eq!(non_ascii[0].reason, "non_ascii_characters");
+        assert_eq!(non_ascii[0].invalid_chars, vec!["ü", "ç", "ı", "ş"]);
+
+        let upper = validate_community_name_detailed("MyGroup").expect_err("uppercase");
+        assert_eq!(upper[0].reason, "uppercase_characters");
+        assert_eq!(upper[0].invalid_chars, vec!["M", "G"]);
+
+        let invalid = validate_community_name_detailed("my-group name").expect_err("invalid");
+        assert_eq!(invalid[0].reason, "invalid_characters");
+        assert_eq!(invalid[0].invalid_chars, vec!["-", " "]);
+
+        let short_non_ascii = validate_community_name_detailed("çü").expect_err("short+non-ascii");
+        let reasons: Vec<_> = short_non_ascii.iter().map(|e| e.reason.as_str()).collect();
+        assert!(reasons.contains(&"too_short"));
+        assert!(reasons.contains(&"non_ascii_characters"));
+
+        let reserved = validate_community_name_detailed("me").expect_err("reserved");
+        assert_eq!(reserved.len(), 1);
+        assert_eq!(reserved[0].reason, "reserved_name");
     }
 
     #[test]

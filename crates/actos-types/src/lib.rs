@@ -66,4 +66,4 @@ pub mod search;
 /// Response types for the tag endpoints.
 pub mod tag;
 
-pub use error::ErrorCode;
+pub use error::{ErrorCode, FieldError};

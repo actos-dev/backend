@@ -3013,3 +3013,74 @@ async fn account_deletion_purges_closed_media_and_preserves_inherited_media(pool
         StatusCode::NO_CONTENT
     );
 }
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+#[allow(clippy::expect_used)]
+async fn create_community_returns_structured_validation_and_conflict_errors(pool: PgPool) {
+    let router = build_router(pool.clone());
+    let (_, owner) = seed_actor(&pool, "val_owner").await;
+
+    // Non-ASCII Turkish letters
+    let (status, body, _) = send(
+        &router,
+        auth_json_req(
+            "POST",
+            "/communities",
+            &owner,
+            json!({ "name": "türkçe_topluluk", "description": "Valid desc" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], json!("VALIDATION_FAILED"));
+    assert_eq!(body["errors"][0]["field"], json!("name"));
+    assert_eq!(body["errors"][0]["reason"], json!("non_ascii_characters"));
+    assert_eq!(body["errors"][0]["invalid_chars"], json!(["ü", "ç"]));
+
+    // Reserved name (short reserved name still reports reserved_name)
+    let (status, body, _) = send(
+        &router,
+        auth_json_req(
+            "POST",
+            "/communities",
+            &owner,
+            json!({ "name": "me", "description": "Valid desc" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["errors"][0]["field"], json!("name"));
+    assert_eq!(body["errors"][0]["reason"], json!("reserved_name"));
+
+    // Empty description
+    let (status, body, _) = send(
+        &router,
+        auth_json_req(
+            "POST",
+            "/communities",
+            &owner,
+            json!({ "name": "valid_name", "description": "   " }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["errors"][0]["field"], json!("description"));
+    assert_eq!(body["errors"][0]["reason"], json!("empty"));
+
+    // Create valid community, then trigger duplicate 409 conflict
+    create_community(&router, &owner, "valid_name", "Valid desc").await;
+    let (status, body, _) = send(
+        &router,
+        auth_json_req(
+            "POST",
+            "/communities",
+            &owner,
+            json!({ "name": "valid_name", "description": "Valid desc" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], json!("CONFLICT"));
+    assert_eq!(body["errors"][0]["field"], json!("name"));
+    assert_eq!(body["errors"][0]["reason"], json!("already_taken"));
+}
