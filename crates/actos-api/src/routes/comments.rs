@@ -15,6 +15,7 @@
 
 use actos_core::{
     Error,
+    attachment::AttachmentEdit,
     comment::{self as core_comment, CommentSort},
     cursor::SortKind,
 };
@@ -39,7 +40,8 @@ use crate::{
     openapi::{Forbidden, Gone, NotFound, RateLimited, Unauthorized, ValidationFailed},
     routes::actors::{decode_cursor, decode_cursor_with, parse_limit},
     routes::posts::{
-        CREATE_CONTENT_BODY_LIMIT, ContentDetails, decode_content_id, extract_content_payload,
+        CONTENT_UPLOAD_BODY_LIMIT, ContentDetails, decode_attachment_ids, decode_content_id,
+        extract_content_payload,
     },
     state::AppState,
 };
@@ -47,7 +49,7 @@ use crate::{
 pub fn router() -> OpenApiRouter<AppState> {
     let create = OpenApiRouter::new()
         .routes(routes!(create_comment, list_comments))
-        .layer(DefaultBodyLimit::max(CREATE_CONTENT_BODY_LIMIT));
+        .layer(DefaultBodyLimit::max(CONTENT_UPLOAD_BODY_LIMIT));
 
     OpenApiRouter::new()
         .merge(create)
@@ -469,19 +471,45 @@ async fn get_comment(
     Ok(Json(CommentDetailResponse { comment, ancestors }))
 }
 
+/// Multipart shape of `PATCH /comments/{id}`, documentation only (see
+/// [`CreateCommentMultipartBody`]).
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+struct UpdateCommentMultipartBody {
+    /// The same JSON body the `application/json` case would carry. Required;
+    /// send `{}` when only adding images.
+    payload: UpdateCommentRequest,
+    /// Images to add, after the ones that stay. A comment holds at most 4 in
+    /// total. Same formats and size limit as on creation.
+    #[schema(content_media_type = "application/octet-stream")]
+    files: Vec<Vec<u8>>,
+}
+
 /// `PATCH /comments/{id}` → `200`, `403` (sahibi değil), `404`, `410`.
 #[utoipa::path(
     patch,
     path = "/comments/{id}",
     tag = "comments",
     summary = "Edit a comment",
+    description = "Changes only what is sent. Accepts EITHER `application/json` OR `multipart/form-data` \
+        (the same JSON as a `payload` part, plus `files` parts to add images). \
+        `remove_attachment_ids` takes images off; removing and adding in one request replaces them. \
+        At most 4 images after the edit. The request is all-or-nothing. \
+        Removed images leave the response at once; their files are purged after the media retention period \
+        and count against the storage quota until then.",
     security(("api_key" = [])),
     params(
         ("id" = String, Path, description = "The comment's external id (`c_...`)"),
     ),
-    request_body = UpdateCommentRequest,
+    request_body(
+        content(
+            (UpdateCommentRequest = "application/json"),
+            (inline(UpdateCommentMultipartBody) = "multipart/form-data"),
+        )
+    ),
     responses(
         (status = 200, description = "Updated comment with attachments and rendered HTML", body = ContentSummary),
+        ValidationFailed,
         Unauthorized,
         Forbidden,
         NotFound,
@@ -494,8 +522,11 @@ async fn update_comment(
     State(state): State<AppState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(req): Json<UpdateCommentRequest>,
+    request: Request,
 ) -> Result<Json<actos_types::content::ContentSummary>, ApiError> {
+    let (req, files): (UpdateCommentRequest, Vec<Vec<u8>>) =
+        extract_content_payload(request, &state, &headers).await?;
+
     let comment_id = decode_content_id(&id, state.id_codec(), "comment")
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
@@ -504,11 +535,22 @@ async fn update_comment(
         .await
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
+    let remove = decode_attachment_ids(req.remove_attachment_ids.as_deref(), state.id_codec())
+        .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+
     let content = core_comment::update_comment(
         state.db(),
         comment_id,
         current.actor.id,
-        &req.body,
+        req.body.as_deref(),
+        AttachmentEdit {
+            storage: state.storage(),
+            id_codec: state.id_codec(),
+            add: &files,
+            remove: &remove,
+            max_file_bytes: state.config().server.max_upload_bytes,
+            quota_bytes: state.config().storage_quota.bytes,
+        },
         &viewer_communities,
     )
     .await

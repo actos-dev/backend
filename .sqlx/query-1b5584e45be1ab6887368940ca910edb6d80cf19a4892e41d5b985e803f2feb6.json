@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE attachments\n            SET removed_at = now()\n            WHERE content_id = $1 AND id = ANY($2::bigint[]) AND removed_at IS NULL\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1b5584e45be1ab6887368940ca910edb6d80cf19a4892e41d5b985e803f2feb6"
+}

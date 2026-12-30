@@ -42,6 +42,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::{
     actor::{Page, paginate, resolve_live_actor_id, split_new_cursor},
+    attachment::AttachmentEdit,
     auth::{ActorRecord, ActorType, Grant, Permission},
     community::CommunityRef,
     content::{BodyFormat, Content, ContentType},
@@ -1124,7 +1125,7 @@ fn build_forest(roots: Vec<CommentRow>, descendants: Vec<CommentRow>) -> Vec<Com
 
 // --- Yorum güncelleme / silme ----------------------------------------------
 
-/// `PATCH /comments/{id}`: yalnızca sahibi, gövde güncellemesi.
+/// `PATCH /comments/{id}`: yalnızca sahibi, body and/or image update.
 ///
 /// [`crate::content::update_post`] ile aynı üç adım (kilitle → eski hâli
 /// `edit_history`'ye yaz → güncelle), tek transaction. Yorumların `title`'ı
@@ -1133,24 +1134,39 @@ fn build_forest(roots: Vec<CommentRow>, descendants: Vec<CommentRow>) -> Vec<Com
 /// # Errors
 /// Yorum yoksa [`Error::NotFound`]; silinmişse [`Error::Gone`]; çağıran
 /// sahibi değilse [`Error::Forbidden`]; gövde doğrulamadan geçmezse
-/// [`Error::Validation`]; veritabanı hatası [`Error::Database`].
+/// [`Error::Validation`]; neither a body nor an image change:
+/// [`Error::Validation`]; image errors as in
+/// [`crate::attachment::apply_edit`]; veritabanı hatası [`Error::Database`].
 pub async fn update_comment(
     pool: &PgPool,
     id: i64,
     actor_id: i64,
-    body: &str,
+    body: Option<&str>,
+    attachments: AttachmentEdit<'_>,
     viewer_communities: &[i64],
 ) -> Result<Content> {
-    let body = text::validate_body(body).map_err(|e| Error::Validation(e.to_string()))?;
-    if body.is_empty() {
+    if body.is_none() && attachments.is_empty() {
+        return Err(Error::Validation(
+            "at least one of body, remove_attachment_ids, or files must be provided to update"
+                .to_owned(),
+        ));
+    }
+    let body = body
+        .map(|b| text::validate_body(b).map_err(|e| Error::Validation(e.to_string())))
+        .transpose()?;
+    if body.as_deref().is_some_and(str::is_empty) {
         return Err(Error::Validation("comment body cannot be empty".to_owned()));
     }
+
+    // Outside the transaction, see [`crate::attachment::process_files`].
+    let processed =
+        crate::attachment::process_files(attachments.add, attachments.max_file_bytes).await;
 
     let mut tx = pool.begin().await?;
 
     let current = sqlx::query!(
         r#"
-        SELECT actor_id, body, deleted_at
+        SELECT actor_id, body, deleted_at, community_id
         FROM contents
         WHERE id = $1 AND content_type = 'comment'::content_type
           AND content_visible_to(contents.community_id, $2::bigint[])
@@ -1182,11 +1198,21 @@ pub async fn update_comment(
     .await?;
 
     sqlx::query!(
-        r#"UPDATE contents SET body = $2, edited_at = now() WHERE id = $1"#,
+        r#"UPDATE contents SET body = COALESCE($2, body), edited_at = now() WHERE id = $1"#,
         id,
         body,
     )
     .execute(&mut *tx)
+    .await?;
+
+    crate::attachment::apply_edit(
+        &mut tx,
+        &attachments,
+        processed,
+        actor_id,
+        id,
+        current.community_id,
+    )
     .await?;
 
     tx.commit().await?;

@@ -112,7 +112,7 @@ async fn list(pool: &PgPool) -> Result<Vec<Item>> {
         SELECT a.id, a.actor_id, a.object_key
         FROM attachments a
         JOIN contents c ON c.id = a.content_id
-        WHERE c.deleted_at IS NULL
+        WHERE c.deleted_at IS NULL AND a.removed_at IS NULL
         ORDER BY a.id
         "#
     )

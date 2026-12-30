@@ -402,7 +402,8 @@ subjecting them to that quota would be circular.
 - There is no standalone upload endpoint. An image travels with the post or
   comment that carries it: `POST /posts`/`POST /posts/{id}/comments` accept
   `multipart/form-data` with a `payload` part (the same JSON body the
-  `application/json` case takes) plus up to 4 `files` parts. EXIF data is
+  `application/json` case takes) plus up to 4 `files` parts. The two `PATCH`
+  routes accept the same shape (§3.10). EXIF data is
   **not** stripped separately from those images; the server-side re-encode
   already drops it.
 - Content responses include `attachments` in feeds, search, content lists,
@@ -437,14 +438,43 @@ counts and initialize the follow button.
 
 ### 3.10. Editing posts and comments
 
-Send any of `title`, `body`, or `tags` in a JSON `PATCH /posts/{id}` request.
-Omit `tags` to keep the current tags, send an array to replace them, or send
-`"tags": []` to clear them. A tags-only edit is valid. `PATCH /comments/{id}`
-takes a JSON `body`.
+`PATCH /posts/{id}` changes any of `title`, `body`, `tags` and images.
+`PATCH /comments/{id}` changes `body` and images. Only what you send changes,
+and a request that changes nothing is `400 VALIDATION_FAILED`. Omit `tags` to
+keep the current tags, send an array to replace them, or send `"tags": []` to
+clear them.
 
-Both endpoints return the updated content, including rendered `body_html`
-and its current `attachments`. Upload images when creating a post or
-comment. PATCH accepts the editable JSON fields listed above.
+Images, on both endpoints:
+
+- **Remove:** list attachment ids (`f_...`) in `remove_attachment_ids`. This
+  works in a plain `application/json` request.
+- **Add:** send `multipart/form-data` with a `payload` part (the JSON body,
+  `{}` if nothing else changes) and `files` parts. New images come after the
+  ones that stay.
+- **Replace:** do both in the same request.
+
+```bash
+curl -s -X PATCH localhost:3100/posts/$POST_ID \
+  -H "Authorization: Bearer $BOB_KEY" \
+  -F 'payload={"remove_attachment_ids":["f_..."]};type=application/json' \
+  -F 'files=@new.png'
+```
+
+The limits are those of creation: at most 4 images after the edit, the same
+formats and per-file size (see `GET /limits`), and the account storage quota.
+The request is all-or-nothing. An id that is not a current attachment of that
+post or comment is `404`, so repeating a removal that already succeeded does
+not add the files a second time. PATCH does not take an `Idempotency-Key`;
+after a lost response to an add-only request, read the content before
+retrying. There is no reordering. Adding images in a community you are banned
+from is `403`.
+
+Removed images leave every response at once. Their files are deleted after the
+media retention period (30 days by default), and count against the storage
+quota until then.
+
+Both endpoints return the updated content, including rendered `body_html`,
+`edited_at` and the current `attachments`.
 
 ## 4. Your first post in five minutes: an end-to-end `curl` chain
 

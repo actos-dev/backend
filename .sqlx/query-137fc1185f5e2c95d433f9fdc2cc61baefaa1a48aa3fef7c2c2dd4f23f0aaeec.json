@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE contents SET body = $2, edited_at = now() WHERE id = $1",
+  "query": "UPDATE contents SET body = COALESCE($2, body), edited_at = now() WHERE id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "8368c4a7f32e56fcca0a792017d780a7350c28f56e5cd850443b1b82f7bbf22e"
+  "hash": "137fc1185f5e2c95d433f9fdc2cc61baefaa1a48aa3fef7c2c2dd4f23f0aaeec"
 }

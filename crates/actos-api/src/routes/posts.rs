@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use actos_core::{
     Error,
+    attachment::AttachmentEdit,
     attachment::{self, Attachment},
     auth::ActorRecord,
     content as core_content,
@@ -54,8 +55,8 @@ use crate::{
 /// tutmak yalnızca yazım hatasını tek bir yere hapsetmek için.
 const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
 
-/// `DefaultBodyLimit` override for `POST /posts`/`POST /posts/{id}/comments`
-/// (see [`crate::routes::comments`], which reuses this same constant).
+/// `DefaultBodyLimit` override for the four routes that accept images:
+/// creating and editing posts and comments (see [`crate::routes::comments`], which reuses this same constant).
 ///
 /// Follows the pattern `crate::routes::actors::router` established for the
 /// avatar upload route (see `crate::app::build`'s doc for why a route-level
@@ -68,7 +69,7 @@ const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
 /// multipart boundary/header overhead. 4 × 8 MiB (the default
 /// `max_upload_bytes`) is already 32 MiB, so 34 MiB leaves 2 MiB of
 /// headroom for everything else in the body.
-pub(crate) const CREATE_CONTENT_BODY_LIMIT: usize = 34 * 1024 * 1024;
+pub(crate) const CONTENT_UPLOAD_BODY_LIMIT: usize = 34 * 1024 * 1024;
 
 /// The multipart field carrying the same JSON body the `application/json`
 /// case would carry.
@@ -80,8 +81,8 @@ const FILES_FIELD: &str = "files";
 
 /// Reads either an `application/json` body or a `multipart/form-data` body
 /// (a `payload` JSON part plus zero or more `files` parts) into `(T, files)`
-/// — the shared implementation behind `POST /posts` and
-/// `POST /posts/{id}/comments`'s dual content-type acceptance (REFACTOR.md
+/// — the shared implementation behind the dual content-type acceptance of
+/// `POST /posts`, `POST /posts/{id}/comments` and the two `PATCH` routes (REFACTOR.md
 /// §4: "images travel with the post or comment that carries them, or they
 /// are not sent at all" — there is no third, upload-then-attach path).
 ///
@@ -176,13 +177,13 @@ where
 }
 
 pub fn router() -> OpenApiRouter<AppState> {
-    let create = OpenApiRouter::new()
+    let uploads = OpenApiRouter::new()
         .routes(routes!(create_post))
-        .layer(DefaultBodyLimit::max(CREATE_CONTENT_BODY_LIMIT));
+        .routes(routes!(get_post, update_post, delete_post))
+        .layer(DefaultBodyLimit::max(CONTENT_UPLOAD_BODY_LIMIT));
 
     OpenApiRouter::new()
-        .merge(create)
-        .routes(routes!(get_post, update_post, delete_post))
+        .merge(uploads)
         // Faz 7'den devir (bkz. PLAN.md Faz 8): `actos_core::content`'in
         // fonksiyonunu çağırdığı ve `content_summary`/`fields` gibi bu
         // dosyaya özel ortak dönüşümleri paylaştığı için mantıksal olarak
@@ -813,6 +814,36 @@ async fn get_post(
     Ok(Json(json))
 }
 
+/// Decodes the `remove_attachment_ids` of an edit. A malformed id is reported
+/// like one that does not belong to the content.
+pub(crate) fn decode_attachment_ids(
+    raw: Option<&[String]>,
+    id_codec: &IdCodec,
+) -> Result<Vec<i64>, Error> {
+    raw.unwrap_or_default()
+        .iter()
+        .map(|id| {
+            id_codec
+                .decode::<actos_core::id::Attachment>(id)
+                .map_err(|_| Error::NotFound("attachment"))
+        })
+        .collect()
+}
+
+/// Multipart shape of `PATCH /posts/{id}`, documentation only (see
+/// [`CreatePostMultipartBody`]).
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+struct UpdatePostMultipartBody {
+    /// The same JSON body the `application/json` case would carry. Required;
+    /// send `{}` when only adding images.
+    payload: UpdatePostRequest,
+    /// Images to add, after the ones that stay. A post holds at most 4 in
+    /// total. Same formats and size limit as on creation.
+    #[schema(content_media_type = "application/octet-stream")]
+    files: Vec<Vec<u8>>,
+}
+
 /// `PATCH /posts/{id}` → `200`. Sahibi değilse `403`, yoksa `404`, silinmişse
 /// `410`.
 #[utoipa::path(
@@ -820,11 +851,22 @@ async fn get_post(
     path = "/posts/{id}",
     tag = "posts",
     summary = "Edit a post",
+    description = "Changes only what is sent. Accepts EITHER `application/json` OR `multipart/form-data` \
+        (the same JSON as a `payload` part, plus `files` parts to add images). \
+        `remove_attachment_ids` takes images off; removing and adding in one request replaces them. \
+        At most 4 images after the edit. The request is all-or-nothing. \
+        Removed images leave the response at once; their files are purged after the media retention period \
+        and count against the storage quota until then.",
     security(("api_key" = [])),
     params(
         ("id" = String, Path, description = "The post's external id (`c_...`)"),
     ),
-    request_body = UpdatePostRequest,
+    request_body(
+        content(
+            (UpdatePostRequest = "application/json"),
+            (inline(UpdatePostMultipartBody) = "multipart/form-data"),
+        )
+    ),
     responses(
         (status = 200, description = "Updated post with attachments and rendered HTML", body = ContentSummary),
         ValidationFailed,
@@ -840,14 +882,20 @@ async fn update_post(
     State(state): State<AppState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(req): Json<UpdatePostRequest>,
+    request: Request,
 ) -> Result<Json<ContentSummary>, ApiError> {
+    let (req, files): (UpdatePostRequest, Vec<Vec<u8>>) =
+        extract_content_payload(request, &state, &headers).await?;
+
     let content_id = decode_content_id(&id, state.id_codec(), "post")
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     let viewer_communities = state
         .viewer_communities(Some(current.actor.id))
         .await
+        .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+
+    let remove = decode_attachment_ids(req.remove_attachment_ids.as_deref(), state.id_codec())
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
 
     let content = core_content::update_post(
@@ -857,6 +905,14 @@ async fn update_post(
         req.title,
         req.body,
         req.tags.as_deref(),
+        AttachmentEdit {
+            storage: state.storage(),
+            id_codec: state.id_codec(),
+            add: &files,
+            remove: &remove,
+            max_file_bytes: state.config().server.max_upload_bytes,
+            quota_bytes: state.config().storage_quota.bytes,
+        },
         &viewer_communities,
     )
     .await

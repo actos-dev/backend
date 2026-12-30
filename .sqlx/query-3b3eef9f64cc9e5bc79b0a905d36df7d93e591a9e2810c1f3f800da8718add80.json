@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, actor_id, content_id, object_key, byte_size, mime_type,\n               width, height, checksum_sha256, created_at\n        FROM attachments\n        WHERE content_id = ANY($1::bigint[])\n        ORDER BY content_id, id\n        ",
+  "query": "\n        SELECT id, actor_id, content_id, object_key, byte_size, mime_type,\n               width, height, checksum_sha256, created_at\n        FROM attachments\n        WHERE content_id = ANY($1::bigint[]) AND removed_at IS NULL\n        ORDER BY content_id, id\n        ",
   "describe": {
     "columns": [
       {
@@ -132,5 +132,5 @@
       false
     ]
   },
-  "hash": "c61b0be6a040b0c63bd38a0f9feb58e4f2e02497939ba80df0103fc96b4b99a5"
+  "hash": "3b3eef9f64cc9e5bc79b0a905d36df7d93e591a9e2810c1f3f800da8718add80"
 }
