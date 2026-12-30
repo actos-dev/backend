@@ -11,14 +11,18 @@
 //! ## What is remembered about a viewer
 //!
 //! Only a Redis key that expires with the window. Signed-in viewers are keyed
-//! by actor id, anonymous ones by an HMAC of address and User-Agent, so the
-//! address itself is not stored. Postgres holds totals, never viewers.
+//! by actor id, anonymous ones by an HMAC of address and User-Agent keyed with
+//! a secret rotated daily by UTC date, so the address itself is not stored and
+//! keys from different days cannot be linked. Checks cover both today's and
+//! yesterday's UTC date keys so deduplication stays exact across midnight.
+//! Postgres holds totals, never viewers.
 //!
 //! Views are best effort: without Redis they are dropped, because counting
 //! without deduplication would be worse than not counting.
 
 use std::{collections::BTreeMap, net::IpAddr, time::Duration};
 
+use chrono::{DateTime, NaiveDate, Utc};
 use deadpool_redis::Pool;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
@@ -167,10 +171,12 @@ impl ViewCounter {
         "#;
 
         let result = tokio::time::timeout(Duration::from_millis(100), async {
-            let viewer = self.viewer_key(viewer)?;
+            let day = Utc::now().date_naive();
+            let viewer = self.viewer_key_for_day(viewer, day)?;
+            let day_secret = self.daily_secret(day)?;
             // Re-key even anonymous viewer hashes so community membership cannot
             // be correlated with a post view or an open in a different community.
-            let mut mac = Hmac::<Sha256>::new_from_slice(&self.secret)?;
+            let mut mac = Hmac::<Sha256>::new_from_slice(&day_secret)?;
             mac.update(format!("community-online-v1\0{community_id}\0{viewer}").as_bytes());
             let member = hex::encode(mac.finalize().into_bytes());
             let mut conn = redis.get().await?;
@@ -274,33 +280,112 @@ impl ViewCounter {
         viewer: &Viewer,
         candidates: &[(char, i64)],
     ) -> std::result::Result<Vec<(char, i64)>, Box<dyn std::error::Error + Send + Sync>> {
-        let viewer = self.viewer_key(viewer)?;
-        let mut pipe = redis::pipe();
-        for (metric, id) in candidates {
-            pipe.cmd("SET")
-                .arg(format!("{}view:{metric}:{id}:{viewer}", self.key_prefix))
-                .arg(1)
-                .arg("NX")
-                .arg("EX")
-                .arg(DEDUPE_WINDOW_SECS);
-        }
-        let mut conn = self.redis.get().await?;
-        let claimed: Vec<Option<String>> = pipe.query_async(&mut conn).await?;
-        Ok(candidates
-            .iter()
-            .zip(claimed)
-            .filter_map(|(candidate, claimed)| claimed.map(|_| *candidate))
-            .collect())
+        self.first_time_at(viewer, candidates, Utc::now()).await
     }
 
-    fn viewer_key(
+    /// Same as `first_time`, with an explicit UTC timestamp so midnight
+    /// crossover behaviour can be tested deterministically.
+    ///
+    /// For anonymous viewers, both today's and yesterday's daily-keyed entries
+    /// are checked atomically before claiming today's key.
+    ///
+    /// # Errors
+    /// Returns a Redis or HMAC error if claiming fails.
+    pub async fn first_time_at(
         &self,
         viewer: &Viewer,
+        candidates: &[(char, i64)],
+        now: DateTime<Utc>,
+    ) -> std::result::Result<Vec<(char, i64)>, Box<dyn std::error::Error + Send + Sync>> {
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        const CLAIM_ANON: &str = r#"
+            if redis.call('EXISTS', KEYS[1]) == 1 or redis.call('EXISTS', KEYS[2]) == 1 then
+                return 0
+            end
+            redis.call('SET', KEYS[1], 1, 'NX', 'EX', ARGV[1])
+            return 1
+        "#;
+
+        let mut conn = self.redis.get().await?;
+        let mut pipe = redis::pipe();
+
+        match viewer {
+            Viewer::Actor { .. } => {
+                let viewer_key = self.viewer_key_for_day(viewer, now.date_naive())?;
+                for (metric, id) in candidates {
+                    pipe.cmd("SET")
+                        .arg(format!(
+                            "{}view:{metric}:{id}:{viewer_key}",
+                            self.key_prefix
+                        ))
+                        .arg(1)
+                        .arg("NX")
+                        .arg("EX")
+                        .arg(DEDUPE_WINDOW_SECS);
+                }
+                let claimed: Vec<Option<String>> = pipe.query_async(&mut conn).await?;
+                Ok(candidates
+                    .iter()
+                    .zip(claimed)
+                    .filter_map(|(candidate, claimed)| claimed.map(|_| *candidate))
+                    .collect())
+            }
+            Viewer::Anonymous { .. } => {
+                let today = now.date_naive();
+                let yesterday = today.pred_opt().unwrap_or(today);
+                let today_key = self.viewer_key_for_day(viewer, today)?;
+                let yesterday_key = self.viewer_key_for_day(viewer, yesterday)?;
+                for (metric, id) in candidates {
+                    pipe.cmd("EVAL")
+                        .arg(CLAIM_ANON)
+                        .arg(2)
+                        .arg(format!("{}view:{metric}:{id}:{today_key}", self.key_prefix))
+                        .arg(format!(
+                            "{}view:{metric}:{id}:{yesterday_key}",
+                            self.key_prefix
+                        ))
+                        .arg(DEDUPE_WINDOW_SECS);
+                }
+                let claimed: Vec<i64> = pipe.query_async(&mut conn).await?;
+                Ok(candidates
+                    .iter()
+                    .zip(claimed)
+                    .filter_map(|(candidate, claimed)| (claimed == 1).then_some(*candidate))
+                    .collect())
+            }
+        }
+    }
+
+    fn daily_secret(
+        &self,
+        day: NaiveDate,
+    ) -> std::result::Result<[u8; 32], hmac::digest::InvalidLength> {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.secret)?;
+        mac.update(format!("view-daily-key-v1\0{}", day.format("%Y-%m-%d")).as_bytes());
+        Ok(mac.finalize().into_bytes().into())
+    }
+
+    /// Computes the Redis viewer identifier for a given UTC date.
+    ///
+    /// Anonymous viewer hashes use a secret derived from the configured secret
+    /// and `day`, so the same IP and User-Agent produce distinct keys across
+    /// UTC dates.
+    ///
+    /// # Errors
+    /// Returns an error if HMAC initialization fails.
+    pub fn viewer_key_for_day(
+        &self,
+        viewer: &Viewer,
+        day: NaiveDate,
     ) -> std::result::Result<String, hmac::digest::InvalidLength> {
         match viewer {
             Viewer::Actor { id, .. } => Ok(format!("a{id}")),
             Viewer::Anonymous { ip, user_agent } => {
-                let mut mac = Hmac::<Sha256>::new_from_slice(&self.secret)?;
+                let day_secret = self.daily_secret(day)?;
+                let mut mac = Hmac::<Sha256>::new_from_slice(&day_secret)?;
                 mac.update(format!("view-v1\0{ip}\0{user_agent}").as_bytes());
                 Ok(format!("x{}", hex::encode(mac.finalize().into_bytes())))
             }
@@ -389,6 +474,29 @@ pub async fn totals_for(pool: &PgPool, content_ids: &[i64]) -> Result<Vec<(i64, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anonymous_viewer_key_rotates_daily_utc() {
+        let pool = deadpool_redis::Config::from_url("redis://127.0.0.1:1/")
+            .create_pool(Some(deadpool_redis::Runtime::Tokio1))
+            .expect("pool config");
+        let counter = ViewCounter::new(pool, "test:", "fixed-base-secret");
+        let viewer = Viewer::Anonymous {
+            ip: "203.0.113.7".parse().expect("valid ip"),
+            user_agent: "Mozilla/5.0 TestBrowser".to_owned(),
+        };
+        let day1 = NaiveDate::from_ymd_opt(2026, 12, 30).expect("valid date");
+        let day2 = NaiveDate::from_ymd_opt(2026, 12, 31).expect("valid date");
+
+        let key_day1_a = counter.viewer_key_for_day(&viewer, day1).expect("key");
+        let key_day1_b = counter.viewer_key_for_day(&viewer, day1).expect("key");
+        let key_day2 = counter.viewer_key_for_day(&viewer, day2).expect("key");
+
+        assert_eq!(key_day1_a, key_day1_b);
+        assert_ne!(key_day1_a, key_day2);
+        assert!(key_day1_a.starts_with('x'));
+        assert!(key_day2.starts_with('x'));
+    }
 
     #[test]
     fn client_is_detected_from_header_then_user_agent() {
