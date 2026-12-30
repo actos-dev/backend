@@ -505,6 +505,38 @@
         ],
         "type": "object"
       },
+      "CommunityLimits": {
+        "description": "Community creation and name validation limits.",
+        "properties": {
+          "description_max_length": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_per_owner": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name_max_length": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name_min_length": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name_pattern": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name_min_length",
+          "name_max_length",
+          "name_pattern",
+          "description_max_length",
+          "max_per_owner"
+        ],
+        "type": "object"
+      },
       "CommunityListResponse": {
         "description": "Response body of `GET /communities`.",
         "properties": {
@@ -716,6 +748,24 @@
         },
         "required": [
           "ai_training_opt_in"
+        ],
+        "type": "object"
+      },
+      "ContentLimits": {
+        "description": "Post and comment text length limits (in Unicode scalar characters).",
+        "properties": {
+          "body_max_length": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title_max_length": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title_max_length",
+          "body_max_length"
         ],
         "type": "object"
       },
@@ -1384,6 +1434,34 @@
         ],
         "type": "object"
       },
+      "LimitsResponse": {
+        "description": "Public validation and upload limits published by the backend as the single\nsource of truth for clients (`GET /limits`).",
+        "properties": {
+          "community": {
+            "$ref": "#/components/schemas/CommunityLimits"
+          },
+          "content": {
+            "$ref": "#/components/schemas/ContentLimits"
+          },
+          "media": {
+            "$ref": "#/components/schemas/MediaLimits"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ProfileLimits"
+          },
+          "tags": {
+            "$ref": "#/components/schemas/TagLimits"
+          }
+        },
+        "required": [
+          "tags",
+          "content",
+          "profile",
+          "community",
+          "media"
+        ],
+        "type": "object"
+      },
       "ListKeysResponse": {
         "description": "Response body of `GET /auth/keys`.",
         "properties": {
@@ -1422,6 +1500,43 @@
         },
         "required": [
           "marked"
+        ],
+        "type": "object"
+      },
+      "MediaLimits": {
+        "description": "Image upload limits and accepted MIME types.",
+        "properties": {
+          "allowed_image_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "max_bytes_per_image": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_dimension_px": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_images_per_content": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_pixels": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_images_per_content",
+          "max_bytes_per_image",
+          "allowed_image_types",
+          "max_dimension_px",
+          "max_pixels"
         ],
         "type": "object"
       },
@@ -1597,6 +1712,38 @@
           "title",
           "status",
           "code"
+        ],
+        "type": "object"
+      },
+      "ProfileLimits": {
+        "description": "Account profile text and username validation limits.",
+        "properties": {
+          "bio_max_length": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "display_name_max_length": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "username_max_length": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "username_min_length": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "username_pattern": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "username_min_length",
+          "username_max_length",
+          "username_pattern",
+          "display_name_max_length",
+          "bio_max_length"
         ],
         "type": "object"
       },
@@ -1893,6 +2040,33 @@
         },
         "required": [
           "username"
+        ],
+        "type": "object"
+      },
+      "TagLimits": {
+        "description": "Tag validation limits (character lengths and count per post).",
+        "properties": {
+          "max_length": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_per_post": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "min_length": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pattern": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "max_per_post",
+          "min_length",
+          "max_length",
+          "pattern"
         ],
         "type": "object"
       },
@@ -8800,6 +8974,28 @@
         "summary": "Read a published legal document",
         "tags": [
           "legal"
+        ]
+      }
+    },
+    "/limits": {
+      "get": {
+        "description": "Public, cacheable source of truth for text lengths, tag rules, community limits, image count, max bytes per image, and accepted MIME types. Exempt from authentication and rate limiting.",
+        "operationId": "limits",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitsResponse"
+                }
+              }
+            },
+            "description": "Active validation and upload limits"
+          }
+        },
+        "summary": "Validation and upload limits",
+        "tags": [
+          "meta"
         ]
       }
     },

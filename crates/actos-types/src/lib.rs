@@ -44,6 +44,9 @@ pub mod interaction;
 /// Response types for the legal document endpoints and problem-detail links.
 pub mod legal;
 
+/// Response types for the public validation and upload limits endpoint.
+pub mod limits;
+
 /// Request/response types for the report and admin endpoints.
 pub mod moderation;
 

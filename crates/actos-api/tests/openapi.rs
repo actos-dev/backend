@@ -146,6 +146,7 @@ const EXPECTED_PATHS: &[&str] = &[
     "/health",
     "/health/ready",
     "/version",
+    "/limits",
     "/docs/agent",
     // legal
     "/legal",

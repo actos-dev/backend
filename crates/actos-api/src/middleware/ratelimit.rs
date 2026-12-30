@@ -66,6 +66,7 @@ fn classify(method: &Method, path: &str) -> Option<Scope> {
         "/health"
             | "/health/ready"
             | "/version"
+            | "/limits"
             | "/openapi.json"
             | "/docs"
             | "/docs/agent"

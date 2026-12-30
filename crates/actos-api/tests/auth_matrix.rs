@@ -631,6 +631,13 @@ const EXEMPT_OPERATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/limits",
+        "Public, cacheable validation and upload limits — exempt from auth \
+         and rate limiting so clients can fetch constraints before registering \
+         or uploading.",
+    ),
+    (
+        "GET",
         "/docs/agent",
         "Bilinçli olarak kimlikten VE hız sınırından muaf (bkz. \
          crate::routes::mod modül dokümanı, `/docs/agent` bölümü): bir \

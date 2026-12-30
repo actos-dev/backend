@@ -81,7 +81,7 @@ pub const OWNER_PERMISSIONS: &[Permission] = &[
 
 /// `migrations/0029_communities.up.sql` → `ck_communities_description_length`
 /// üst sınırı. Alt sınır `1` (boş açıklama yok).
-const DESCRIPTION_MAX: usize = 10_000;
+pub const DESCRIPTION_MAX: usize = 10_000;
 
 // --- Domain tipleri ----------------------------------------------------
 

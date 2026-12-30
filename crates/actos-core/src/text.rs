@@ -28,24 +28,39 @@ use unicode_normalization::UnicodeNormalization as _;
 // CJK) şemadan sessizce sapmaya yol açardı.
 
 /// `migrations/0002_actors.up.sql` → `ck_actors_username_format`.
-const USERNAME_MIN: usize = 3;
-const USERNAME_MAX: usize = 32;
+pub const USERNAME_MIN: usize = 3;
+pub const USERNAME_MAX: usize = 32;
 
 /// `migrations/0007_tags.up.sql` → `ck_tags_name_format`
 /// (`^[a-z0-9][a-z0-9-]{0,31}$`: 1 zorunlu + 31 opsiyonel = 32 azami).
-const TAG_NAME_MAX: usize = 32;
+pub const TAG_NAME_MIN: usize = 1;
+pub const TAG_NAME_MAX: usize = 32;
 
 /// `migrations/0005_contents.up.sql` → `ck_contents_title_length`.
-const TITLE_MAX: usize = 300;
+pub const TITLE_MAX: usize = 300;
 
 /// `migrations/0005_contents.up.sql` → `ck_contents_body_length`.
-const BODY_MAX: usize = 100_000;
+pub const BODY_MAX: usize = 100_000;
 
 /// `migrations/0002_actors.up.sql` → `ck_actors_display_name_length`.
-const DISPLAY_NAME_MAX: usize = 64;
+pub const DISPLAY_NAME_MAX: usize = 64;
 
 /// `migrations/0002_actors.up.sql` → `ck_actors_bio_length`.
-const BIO_MAX: usize = 500;
+pub const BIO_MAX: usize = 500;
+
+/// Regex pattern corresponding to [`USERNAME_MIN`]..=[`USERNAME_MAX`] for
+/// usernames and community names (`^[a-z0-9_]{3,32}$`).
+#[must_use]
+pub fn username_pattern() -> String {
+    format!("^[a-z0-9_]{{{USERNAME_MIN},{USERNAME_MAX}}}$")
+}
+
+/// Regex pattern corresponding to [`TAG_NAME_MIN`]..=[`TAG_NAME_MAX`] for tag
+/// names (`^[a-z0-9][a-z0-9-]{0,31}$`).
+#[must_use]
+pub fn tag_name_pattern() -> String {
+    format!("^[a-z0-9][a-z0-9-]{{0,{}}}$", TAG_NAME_MAX - 1)
+}
 
 /// `migrations/0002_actors.up.sql` → `ck_actors_username_reserved`.
 ///
