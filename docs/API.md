@@ -407,7 +407,8 @@ subjecting them to that quota would be circular.
   `application/json` case takes) plus up to 4 `files` parts. The two `PATCH`
   routes accept the same shape (§3.10). EXIF data is
   **not** stripped separately from those images; the server-side re-encode
-  already drops it.
+  already drops it. Images with an embedded ICC profile (for example Display P3)
+  are converted to sRGB before that re-encode, so no profile is kept either.
 - Content responses include `attachments` in feeds, search, content lists,
   comment trees, and single-item responses. Each item has a `url` and
   `thumbnail_url` for display. An empty array means there are no attachments.
@@ -444,8 +445,9 @@ counts and initialize the follow button.
 
 **Avatar and banner.** Both take a multipart body with a single `file` field
 (jpeg, png, gif or webp, detected from the bytes) up to the upload limit in
-`GET /limits`. The server applies the EXIF orientation, re-encodes to WebP
-without metadata, stores one image per actor and deletes the replaced one.
+`GET /limits`. The server applies the EXIF orientation, converts an embedded ICC
+profile to sRGB, re-encodes to WebP without metadata, stores one image per actor
+and deletes the replaced one.
 `DELETE` returns `204`, also when there is nothing to delete.
 
 | Method | Path | Result |

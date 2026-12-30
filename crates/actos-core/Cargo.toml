@@ -41,6 +41,8 @@ ammonia = { workspace = true }
 image = { workspace = true }
 infer = { workspace = true }
 webp = { workspace = true }
+moxcms = { workspace = true }
+fdeflate = { workspace = true }
 
 # Görsel işleme async iş parçacıklarının dışında, sınırlı sayıda koşuyor.
 tokio = { workspace = true }

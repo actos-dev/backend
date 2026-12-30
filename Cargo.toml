@@ -81,6 +81,12 @@ image = { version = "0.25.10", default-features = false, features = [
 # kütüphanesi gerekmiyor. `img` feature'ı kapalı: yalnızca ham RGB(A)
 # veriyoruz.
 webp = { version = "0.3.1", default-features = false }
+# ICC → sRGB dönüşümü (crates/actos-core/src/media/color.rs). Saf Rust;
+# `image` zaten kullandığı için ağaca yeni bir crate girmiyor. `lut`: tablo
+# tabanlı profiller. SIMD yolları `default` ile birlikte geliyor.
+moxcms = "0.8.1"
+# PNG `iCCP` parçasını sınırlı bellekle açmak için; `png` zaten kullanıyor.
+fdeflate = "0.3.7"
 # Magic byte tespiti. Uzantıya ve `Content-Type` header'ına asla güvenmiyoruz.
 infer = "0.22.0"
 

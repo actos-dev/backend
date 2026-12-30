@@ -44,6 +44,15 @@
 //! için bellek bütçesi ve ayrıştırıcı karmaşıklığına değmiyor. Bu parçalar
 //! sessizce atlanır ve hiçbir yüklemeyi reddettirmez.
 //!
+//! ## Renk yönetimi
+//!
+//! Çıktı her zaman sRGB ve profilsiz. Kaynakta sRGB'den farklı bir ICC profili
+//! (ör. Display P3, Adobe RGB) varsa pikseller kod çözmeden hemen sonra
+//! dönüştürülüyor (`color` alt modülü). Profilsiz, sRGB profilli ya da bozuk
+//! profilli görsellerin pikselleri değişmiyor. Yalnızca ICC okunuyor: PNG'nin
+//! `cICP`/`gAMA`/`cHRM` parçaları ve CMYK profilleri uygulanmıyor. Daha önce
+//! saklanmış görseller düzeltilemez: profil atılmıştı.
+//!
 //! ## Çıktı kodlaması
 //!
 //! Çıktı her zaman WebP, ama kaynağa göre iki kipte:
@@ -73,6 +82,8 @@
 //! bütün metadata bu adımda düşüyor — çünkü çıktı kaynak dosyanın hiçbir
 //! baytını taşımıyor. Konum bilgisi taşıyan bir fotoğrafın koordinatları
 //! böylece asla depolamaya ulaşmıyor.
+
+mod color;
 
 use std::borrow::Cow;
 
@@ -337,7 +348,11 @@ fn kod_coz(
         _ => cozucu.orientation().ok(),
     };
 
+    let profil = color::gomulu_profil(bytes, mime, &mut cozucu);
     let mut gorsel = DynamicImage::from_decoder(cozucu)?;
+    if let Some(profil) = profil {
+        color::srgbye_cevir(&mut gorsel, &profil);
+    }
     gorsel.apply_orientation(yonelim.unwrap_or(Orientation::NoTransforms));
     Ok(gorsel)
 }
@@ -350,43 +365,55 @@ fn kod_coz(
 /// Dosyaya sığmayan bir boy iddiası ya da bozuk parça hiçbir zaman yüklemeyi
 /// reddetmez; yalnızca `None` döner.
 fn png_yonelimi(bytes: &[u8]) -> Option<Orientation> {
+    png_parcalari(bytes)?
+        .filter(|(ad, _)| ad == b"eXIf")
+        .find_map(|(_, veri)| {
+            let tiff = veri.strip_prefix(b"Exif\0\0").unwrap_or(veri);
+            Orientation::from_exif_chunk(tiff)
+        })
+}
+
+/// PNG parçalarını kopyalamadan gezer: (ad, veri). `IEND`'de ya da dosyaya
+/// sığmayan ilk parçada durur. PNG imzası yoksa `None`.
+fn png_parcalari(bytes: &[u8]) -> Option<impl Iterator<Item = ([u8; 4], &[u8])>> {
     const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
     let mut kalan = bytes.strip_prefix(PNG_SIGNATURE)?;
-    while let Some((baslik, rest)) = kalan.split_first_chunk::<8>() {
+    Some(std::iter::from_fn(move || {
+        let (baslik, rest) = kalan.split_first_chunk::<8>()?;
         let [l0, l1, l2, l3, a, b, c, d] = *baslik;
         let boy = usize::try_from(u32::from_be_bytes([l0, l1, l2, l3])).ok()?;
         let veri = rest.get(..boy)?;
         let ad = [a, b, c, d];
-        if &ad == b"eXIf" {
-            let tiff = veri.strip_prefix(b"Exif\0\0").unwrap_or(veri);
-            if let Some(yonelim) = Orientation::from_exif_chunk(tiff) {
-                return Some(yonelim);
-            }
-        }
-        if &ad == b"IEND" {
-            break;
-        }
         // 4 baytlık CRC parçasını atla.
-        kalan = boy.checked_add(4).and_then(|adim| rest.get(adim..))?;
-    }
-    None
+        kalan = boy
+            .checked_add(4)
+            .filter(|_| &ad != b"IEND")
+            .and_then(|adim| rest.get(adim..))
+            .unwrap_or_default();
+        Some((ad, veri))
+    }))
 }
 
-/// WebP'nin `EXIF` parçasını kopyalamadan bulup yönelimi okur.
-///
-/// Parça yalnızca genişletilmiş (`VP8X`) biçimde geçerli; dosyaya sığmayan
-/// bir boy iddiası "yönelim yok" sayılıyor.
+/// WebP'nin `EXIF` parçasından yönelimi okur.
 fn webp_yonelimi(bytes: &[u8]) -> Option<Orientation> {
+    let exif = webp_parcasi(bytes, *b"EXIF")?;
+    // Bazı yazıcılar JPEG'deki APP1 önekini de kopyalıyor.
+    let tiff = exif.strip_prefix(b"Exif\0\0").unwrap_or(exif);
+    Orientation::from_exif_chunk(tiff)
+}
+
+/// WebP'nin adı verilen metadata parçasını kopyalamadan bulur.
+///
+/// Metadata yalnızca genişletilmiş (`VP8X`) biçimde geçerli; dosyaya sığmayan
+/// bir boy iddiası "parça yok" sayılıyor.
+fn webp_parcasi(bytes: &[u8], aranan: [u8; 4]) -> Option<&[u8]> {
     // 12 bayt: `RIFF`, toplam boy, `WEBP`.
     let govde = bytes.get(12..)?;
     if !govde.starts_with(b"VP8X") {
         return None;
     }
-    let (_, boy, veri) = riff_parcalari(govde).find(|(ad, ..)| ad == b"EXIF")?;
-    let exif = veri.get(..boy)?;
-    // Bazı yazıcılar JPEG'deki APP1 önekini de kopyalıyor.
-    let tiff = exif.strip_prefix(b"Exif\0\0").unwrap_or(exif);
-    Orientation::from_exif_chunk(tiff)
+    let (_, boy, veri) = riff_parcalari(govde).find(|(ad, ..)| *ad == aranan)?;
+    veri.get(..boy)
 }
 
 /// WebP'nin görüntü verisi kayıplı (`VP8 `) mı? Kayıpsız (`VP8L`) ya da
