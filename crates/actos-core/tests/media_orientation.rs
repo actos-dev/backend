@@ -317,6 +317,93 @@ fn bellek_tavani_gecerli_gorselde_de_uygulaniyor() {
     assert!(matches!(hata, Error::UnsupportedMedia(_)), "{hata:?}");
 }
 
+/// `IEND` parçasının hemen önüne (`IDAT` sonrasına) `eXIf` parçası ekler.
+fn png_trailing_exif(img: &RgbImage, exif: &[u8]) -> Vec<u8> {
+    // 12 baytlık `IEND`: uzunluk(4) + `IEND`(4) + CRC(4).
+    const IEND_UZUNLUK: usize = 12;
+    let png = kodla(img, ImageFormat::Png);
+    let iend_basi = png.len() - IEND_UZUNLUK;
+    let govde = [b"eXIf".as_slice(), exif].concat();
+    let mut v = png[..iend_basi].to_vec();
+    v.extend(u32::try_from(exif.len()).expect("sığmalı").to_be_bytes());
+    v.extend(&govde);
+    v.extend(crc32(&govde).to_be_bytes());
+    v.extend(&png[iend_basi..]);
+    v
+}
+
+/// Tüm 8 EXIF yönelimini `IDAT` sonrasındaki (trailing) PNG `eXIf` parçasından okur.
+#[test]
+fn png_trailing_exif_tum_yonelimleri_uygular_ve_metadatayi_temizler() {
+    let kaynak = dort_renk(64, 48);
+    for (yonelim, beklenen_koseler) in BEKLENEN {
+        let girdi = png_trailing_exif(&kaynak, &tiff(u16::from(yonelim)));
+        let sonuc = media::process_image(&girdi, MAX).expect("kabul");
+
+        let (beklenen_en, beklenen_boy) = if yonelim >= 5 { (48, 64) } else { (64, 48) };
+        assert_eq!(
+            (sonuc.width, sonuc.height),
+            (beklenen_en, beklenen_boy),
+            "trailing PNG eXIf yönelim {yonelim}"
+        );
+        assert!(
+            !sonuc.data.windows(GIZLI.len()).any(|w| w == GIZLI),
+            "EXIF çıktıda kalmamalı (yönelim {yonelim})"
+        );
+        let cozulen = ImageReader::new(Cursor::new(&sonuc.data))
+            .with_guessed_format()
+            .expect("biçim")
+            .decode()
+            .expect("decode")
+            .to_rgb8();
+        let (en, boy) = cozulen.dimensions();
+        for (i, (x, y)) in [(4, 4), (en - 5, 4), (4, boy - 5), (en - 5, boy - 5)]
+            .into_iter()
+            .enumerate()
+        {
+            let gercek = cozulen.get_pixel(x, y).0;
+            let beklenen = beklenen_koseler[i];
+            let fark = gercek
+                .iter()
+                .zip(beklenen)
+                .map(|(a, b)| a.abs_diff(b))
+                .max()
+                .unwrap_or(0);
+            assert!(
+                fark < 25,
+                "trailing PNG eXIf yönelim {yonelim}, köşe {i}: beklenen {beklenen:?}, gerçek {gercek:?}"
+            );
+        }
+    }
+}
+
+/// Boyu yalan söyleyen ya da bozuk bir trailing PNG `eXIf` parçası yüklemeyi reddetmez.
+#[test]
+fn bozuk_ve_yalanci_png_trailing_exif_yuklemeyi_reddetmez() {
+    let kaynak = dort_renk(64, 48);
+    // Optional `Exif\0\0` prefix still rotates cleanly.
+    let onekli = [b"Exif\0\0".as_slice(), &tiff(6)].concat();
+    let sonuc = media::process_image(&png_trailing_exif(&kaynak, &onekli), MAX).expect("kabul");
+    assert_eq!((sonuc.width, sonuc.height), (48, 64));
+
+    // Malformed garbage TIFF payload does not reject upload.
+    degismeden_kabul(
+        &png_trailing_exif(&kaynak, b"not-a-valid-tiff"),
+        "trailing çöp eXIf",
+    );
+
+    // Trailing chunk claiming u32::MAX length does not allocate or reject upload.
+    let png = kodla(&kaynak, ImageFormat::Png);
+    let iend_basi = png.len() - 12;
+    let mut yalanci = png[..iend_basi].to_vec();
+    yalanci.extend(u32::MAX.to_be_bytes());
+    yalanci.extend_from_slice(b"eXIf");
+    yalanci.extend_from_slice(&tiff(6));
+    yalanci.extend(0u32.to_be_bytes());
+    yalanci.extend(&png[iend_basi..]);
+    degismeden_kabul(&yalanci, "trailing yalancı boy eXIf");
+}
+
 #[test]
 fn kenar_siniri_gecerli_gorselde_de_uygulaniyor() {
     let en = media::MAX_DIMENSION * 8 + 1;
