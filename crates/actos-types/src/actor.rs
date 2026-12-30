@@ -95,6 +95,14 @@ pub struct AvatarResponse {
     pub avatar_url: String,
 }
 
+/// Response body of `POST /actors/me/banner`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct BannerResponse {
+    /// The public URL of the newly-stored banner.
+    pub banner_url: String,
+}
+
 /// Request body of `DELETE /actors/me`.
 ///
 /// Because deleting an account cannot be undone, confirmation requires a

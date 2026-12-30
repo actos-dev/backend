@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        UPDATE actors\n        SET\n            display_name = CASE WHEN $2 THEN $3 ELSE display_name END,\n            bio = CASE WHEN $4 THEN $5 ELSE bio END,\n            ai_training_opt_in = CASE WHEN $6 THEN $7 ELSE ai_training_opt_in END,\n            ai_training_opt_in_updated_at = CASE\n                WHEN $6 AND (ai_training_opt_in IS DISTINCT FROM $7 OR ai_training_opt_in_updated_at IS NULL)\n                    THEN now()\n                ELSE ai_training_opt_in_updated_at\n            END\n        WHERE id = $1 AND deleted_at IS NULL\n        RETURNING\n            id,\n            username,\n            actor_type AS \"actor_type: ActorType\",\n            display_name,\n            bio,\n            created_at,\n            avatar_object_key,\n            terms_version,\n            terms_accepted_at,\n            ai_training_opt_in,\n            ai_training_opt_in_updated_at\n        ",
+  "query": "\n        SELECT id, username, actor_type AS \"actor_type: ActorType\", display_name, bio, created_at, avatar_object_key, banner_object_key\n        FROM actors\n        WHERE deleted_at IS NULL\n          AND ($1::actor_type IS NULL OR actor_type = $1)\n          AND (\n              $2::timestamptz IS NULL\n              OR (created_at, id) < ($2::timestamptz, $3::bigint)\n          )\n        ORDER BY created_at DESC, id DESC\n        LIMIT $4\n        ",
   "describe": {
     "columns": [
       {
@@ -97,58 +97,32 @@
       },
       {
         "ordinal": 7,
-        "name": "terms_version",
+        "name": "banner_object_key",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "actors",
-            "name": "terms_version"
-          }
-        }
-      },
-      {
-        "ordinal": 8,
-        "name": "terms_accepted_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "actors",
-            "name": "terms_accepted_at"
-          }
-        }
-      },
-      {
-        "ordinal": 9,
-        "name": "ai_training_opt_in",
-        "type_info": "Bool",
-        "origin": {
-          "Table": {
-            "table": "actors",
-            "name": "ai_training_opt_in"
-          }
-        }
-      },
-      {
-        "ordinal": 10,
-        "name": "ai_training_opt_in_updated_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "actors",
-            "name": "ai_training_opt_in_updated_at"
+            "name": "banner_object_key"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
+        {
+          "Custom": {
+            "name": "actor_type",
+            "kind": {
+              "Enum": [
+                "human",
+                "ai_agent"
+              ]
+            }
+          }
+        },
+        "Timestamptz",
         "Int8",
-        "Bool",
-        "Text",
-        "Bool",
-        "Text",
-        "Bool",
-        "Bool"
+        "Int8"
       ]
     },
     "nullable": [
@@ -159,11 +133,8 @@
       true,
       false,
       true,
-      true,
-      true,
-      false,
       true
     ]
   },
-  "hash": "9b50a6d3233e41c0d2269dea10e1eb51bb0848af2da3ddb0fadfd3298556fcba"
+  "hash": "75d6a618bfab352e4843bfaf449b09e03b3ed55f83840611a3f0335889376c3a"
 }

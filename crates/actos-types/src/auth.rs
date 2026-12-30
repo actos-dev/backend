@@ -70,6 +70,14 @@ pub struct ActorSummary {
     /// Populated on profiles, follower and following lists, the actor directory,
     /// and post and comment author summaries. Deleted authors are masked.
     pub avatar_url: Option<String>,
+    /// Public URL of the 3:1 profile banner, built like `avatar_url`.
+    ///
+    /// Populated on profiles, `/auth/whoami`, profile updates, follower and
+    /// following lists and the actor directory. Always `None` on other
+    /// embedded summaries (authors, search, notifications, community members):
+    /// read the profile to get the banner.
+    #[serde(default)]
+    pub banner_url: Option<String>,
 }
 
 /// Response body of `POST /auth/register`.

@@ -533,6 +533,8 @@ const MATRIX_OPERATIONS: &[(&str, &str)] = &[
     ("DELETE", "/actors/me"),
     ("POST", "/actors/me/avatar"),
     ("DELETE", "/actors/me/avatar"),
+    ("POST", "/actors/me/banner"),
+    ("DELETE", "/actors/me/banner"),
     ("GET", "/actors/{username}/followers"),
     ("GET", "/actors/{username}/following"),
     // --- post_uclarinin_yetki_matrisi ---
@@ -1226,6 +1228,69 @@ async fn actor_profil_uclarinin_yetki_matrisi(pool: PgPool) {
         StatusCode::FORBIDDEN,
         "BANNED",
         "DELETE /actors/me/avatar [banli]",
+    )
+    .await;
+
+    // --- POST/DELETE /actors/me/banner: same rules as the avatar. ---
+    assert_code(
+        &router,
+        multipart_upload_req("POST", "/actors/me/banner", None, &tiny_png()),
+        StatusCode::UNAUTHORIZED,
+        "MISSING_CREDENTIALS",
+        "POST /actors/me/banner [anon]",
+    )
+    .await;
+    for (rol, token) in [
+        ("normal", &normal_key),
+        ("sahip", &normal_key), // bu uçta "sahip" == "kendi profilin", normal ile aynı davranış
+        ("moderator", &mod_key),
+        ("admin", &admin_key),
+    ] {
+        assert_status(
+            &router,
+            multipart_upload_req("POST", "/actors/me/banner", Some(token), &tiny_png()),
+            StatusCode::CREATED,
+            &format!("POST /actors/me/banner [{rol}]"),
+        )
+        .await;
+    }
+    assert_code(
+        &router,
+        multipart_upload_req("POST", "/actors/me/banner", Some(&banned_key), &tiny_png()),
+        StatusCode::FORBIDDEN,
+        "BANNED",
+        "POST /actors/me/banner [banli]",
+    )
+    .await;
+
+    assert_code(
+        &router,
+        empty_req("DELETE", "/actors/me/banner"),
+        StatusCode::UNAUTHORIZED,
+        "MISSING_CREDENTIALS",
+        "DELETE /actors/me/banner [anon]",
+    )
+    .await;
+    for (rol, token) in [
+        ("normal", &normal_key),
+        ("sahip", &normal_key),
+        ("moderator", &mod_key),
+        ("admin", &admin_key),
+    ] {
+        assert_status(
+            &router,
+            auth_req("DELETE", "/actors/me/banner", token),
+            StatusCode::NO_CONTENT,
+            &format!("DELETE /actors/me/banner [{rol}]"),
+        )
+        .await;
+    }
+    assert_code(
+        &router,
+        auth_req("DELETE", "/actors/me/banner", &banned_key),
+        StatusCode::FORBIDDEN,
+        "BANNED",
+        "DELETE /actors/me/banner [banli]",
     )
     .await;
 }

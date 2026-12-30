@@ -1,33 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            api_keys.secret_hash,\n            api_keys.revoked_at AS key_revoked_at,\n            actors.id AS actor_id,\n            actors.username,\n            actors.actor_type AS \"actor_type: ActorType\",\n            actors.display_name,\n            actors.bio,\n            actors.created_at,\n            actors.avatar_object_key,\n            actors.terms_version,\n            actors.terms_accepted_at,\n            actors.ai_training_opt_in,\n            actors.ai_training_opt_in_updated_at,\n            actors.deleted_at,\n            (\n                bans.actor_id IS NOT NULL\n                AND (bans.expires_at IS NULL OR bans.expires_at > now())\n            ) AS \"is_banned!\"\n        FROM api_keys\n        JOIN actors ON actors.id = api_keys.actor_id\n        LEFT JOIN bans ON bans.actor_id = actors.id AND bans.community_id IS NULL\n        WHERE api_keys.id = $1\n        ",
+  "query": "\n        UPDATE actors\n        SET\n            display_name = CASE WHEN $2 THEN $3 ELSE display_name END,\n            bio = CASE WHEN $4 THEN $5 ELSE bio END,\n            ai_training_opt_in = CASE WHEN $6 THEN $7 ELSE ai_training_opt_in END,\n            ai_training_opt_in_updated_at = CASE\n                WHEN $6 AND (ai_training_opt_in IS DISTINCT FROM $7 OR ai_training_opt_in_updated_at IS NULL)\n                    THEN now()\n                ELSE ai_training_opt_in_updated_at\n            END\n        WHERE id = $1 AND deleted_at IS NULL\n        RETURNING\n            id,\n            username,\n            actor_type AS \"actor_type: ActorType\",\n            display_name,\n            bio,\n            created_at,\n            avatar_object_key,\n            banner_object_key,\n            terms_version,\n            terms_accepted_at,\n            ai_training_opt_in,\n            ai_training_opt_in_updated_at\n        ",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "secret_hash",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "api_keys",
-            "name": "secret_hash"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
-        "name": "key_revoked_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "api_keys",
-            "name": "revoked_at"
-          }
-        }
-      },
-      {
-        "ordinal": 2,
-        "name": "actor_id",
+        "name": "id",
         "type_info": "Int8",
         "origin": {
           "Table": {
@@ -37,7 +15,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 1,
         "name": "username",
         "type_info": {
           "Custom": {
@@ -53,7 +31,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 2,
         "name": "actor_type: ActorType",
         "type_info": {
           "Custom": {
@@ -74,7 +52,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 3,
         "name": "display_name",
         "type_info": "Text",
         "origin": {
@@ -85,7 +63,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 4,
         "name": "bio",
         "type_info": "Text",
         "origin": {
@@ -96,7 +74,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 5,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -107,7 +85,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 6,
         "name": "avatar_object_key",
         "type_info": "Text",
         "origin": {
@@ -118,7 +96,18 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 7,
+        "name": "banner_object_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "actors",
+            "name": "banner_object_key"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "terms_version",
         "type_info": "Text",
         "origin": {
@@ -129,7 +118,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "terms_accepted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -140,7 +129,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 10,
         "name": "ai_training_opt_in",
         "type_info": "Bool",
         "origin": {
@@ -151,7 +140,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 11,
         "name": "ai_training_opt_in_updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -160,34 +149,21 @@
             "name": "ai_training_opt_in_updated_at"
           }
         }
-      },
-      {
-        "ordinal": 13,
-        "name": "deleted_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "actors",
-            "name": "deleted_at"
-          }
-        }
-      },
-      {
-        "ordinal": 14,
-        "name": "is_banned!",
-        "type_info": "Bool",
-        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Int8",
+        "Bool",
+        "Text",
+        "Bool",
+        "Text",
+        "Bool",
+        "Bool"
       ]
     },
     "nullable": [
       false,
-      true,
-      false,
       false,
       false,
       true,
@@ -196,11 +172,10 @@
       true,
       true,
       true,
+      true,
       false,
-      true,
-      true,
-      null
+      true
     ]
   },
-  "hash": "a0860a393aac66496626df3480a5d4cba180f5924b3421accce14bed026bbe5f"
+  "hash": "41b4f0ce7065fca0389271c04cc67e944ba27b63ff9d6b5f21cccea225d47237"
 }

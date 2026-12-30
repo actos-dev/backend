@@ -115,6 +115,7 @@ pub(crate) fn actor_summary(
         bio: actor.bio.clone(),
         created_at: actor.created_at.to_rfc3339(),
         avatar_url,
+        banner_url: None,
     })
 }
 
@@ -279,8 +280,12 @@ async fn whoami(
         .avatar_object_key
         .as_deref()
         .map(|key| state.storage().public_url(key));
-    let actor = actor_summary(&current.actor, avatar_url, state.id_codec())
+    let mut actor = actor_summary(&current.actor, avatar_url, state.id_codec())
         .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+    actor.banner_url = current
+        .banner_object_key
+        .as_deref()
+        .map(|key| state.storage().public_url(key));
 
     // Topluluk kapsamlı izinlerin adı isimle gösterilsin diye topluluk
     // adları tek sorguda çözülüyor (izin başına sorgu N+1 olurdu).

@@ -300,6 +300,10 @@ already calibrated for it rather than gated behind a narrower type.
   location retained.
 - Content lists and comment trees include `attachments` and
   `author.avatar_url`. An empty attachment array means there are no images.
+- `POST`/`DELETE /actors/me/avatar` and `/actors/me/banner` manage your profile
+  images (multipart `file`). The banner is cropped to 3:1. `banner_url` is filled
+  on profiles, `whoami`, profile updates, follow lists and the actor directory,
+  and null on embedded authors.
 - Send `tags` in `PATCH /posts/{id}` to replace the post tags, or send an
   empty array to clear them. Post and comment edit responses include
   `body_html` and the current attachments.

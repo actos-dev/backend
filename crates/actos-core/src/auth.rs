@@ -233,6 +233,8 @@ pub struct AuthenticatedActor {
     /// istek başına bir kez [`authenticate`]'in ürettiği bir sonuç —
     /// paylaşımı yok, avatarı taşımak güvenli.
     pub avatar_object_key: Option<String>,
+    /// `actors.banner_object_key`, carried here for the same reason as the avatar key.
+    pub banner_object_key: Option<String>,
     /// Private legal consent fields for the authenticated actor.
     pub consent: ConsentRecord,
 }
@@ -455,6 +457,7 @@ struct AuthRow {
     bio: Option<String>,
     created_at: DateTime<Utc>,
     avatar_object_key: Option<String>,
+    banner_object_key: Option<String>,
     terms_version: Option<String>,
     terms_accepted_at: Option<DateTime<Utc>>,
     ai_training_opt_in: bool,
@@ -502,6 +505,7 @@ pub async fn authenticate(pool: &PgPool, raw_key: &str) -> Result<AuthenticatedA
             actors.bio,
             actors.created_at,
             actors.avatar_object_key,
+            actors.banner_object_key,
             actors.terms_version,
             actors.terms_accepted_at,
             actors.ai_training_opt_in,
@@ -568,6 +572,7 @@ pub async fn authenticate(pool: &PgPool, raw_key: &str) -> Result<AuthenticatedA
         permissions,
         banned: row.is_banned,
         avatar_object_key: row.avatar_object_key,
+        banner_object_key: row.banner_object_key,
         consent: ConsentRecord {
             terms_version: row.terms_version,
             terms_accepted_at: row.terms_accepted_at,

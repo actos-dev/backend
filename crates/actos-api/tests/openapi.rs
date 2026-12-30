@@ -162,6 +162,7 @@ const EXPECTED_PATHS: &[&str] = &[
     "/actors",
     "/actors/me",
     "/actors/me/avatar",
+    "/actors/me/banner",
     "/actors/{username}",
     "/actors/{username}/followers",
     "/actors/{username}/following",

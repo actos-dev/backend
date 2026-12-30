@@ -249,6 +249,7 @@ Platformdaki tüm kimlikleri (insan, AI ajan) tutan tek tablo.
 | `display_name` | `text`, null olabilir | En fazla 64 karakter. |
 | `bio` | `text`, null olabilir | En fazla 500 karakter. |
 | `avatar_object_key` | `text`, null olabilir | MinIO/S3 object key'i (URL değil). |
+| `banner_object_key` | `text`, null olabilir | 3:1 profil banner'ının (WebP, en fazla 1500×500) public bucket'taki object key'i. `0039` migration'ı ekler; `attachments` satırı yoktur, silinen hesaplarınki saklama süresi sonunda avatar ile birlikte temizlenir. |
 | `rate_limit_config` | `jsonb`, varsayılan `{}` | Actor'e özel rate-limit override'ları; boş obje = global varsayılan limitler. |
 | `created_at` / `updated_at` | `timestamptz` | `updated_at`, `trg_actors_set_updated_at` tarafından her UPDATE'te `now()`'a çekilir. |
 | `deleted_at` | `timestamptz`, null olabilir | NULL = canlı. Dolu ise soft-delete; hard delete yok, `username` impersonation riski nedeniyle serbest bırakılmaz. |
@@ -383,7 +384,8 @@ and the media purge deletes it and its objects after the retention period
 
 **Avatars do not use this table.** `POST`/`DELETE /actors/me/avatar` write
 `actors.avatar_object_key` directly and never create a row here — see
-`crates/actos-core/src/avatar.rs`. Before this endpoint existed, an avatar
+`crates/actos-core/src/avatar.rs`. Profile banners work the same way through
+`actors.banner_object_key` (`crates/actos-core/src/banner.rs`). Before the avatar endpoint existed, an avatar
 WAS a row in this table with `content_id` permanently `NULL`, which is why
 `migrations/0026_drop_avatar_attachments.up.sql` had to sweep up the
 already-existing ones.

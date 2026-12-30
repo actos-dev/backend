@@ -9,6 +9,7 @@ pub mod attachment;
 pub mod auth;
 pub mod authz;
 pub mod avatar;
+pub mod banner;
 pub mod cache;
 pub mod comment;
 pub mod community;
