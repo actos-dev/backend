@@ -177,6 +177,16 @@ certbot --nginx -d media.actos.com.tr
 #    "Full (strict)" yap.
 ```
 
+Yükleme sınırı (`client_max_body_size`) ortak `actos-proxy.conf` snippet'inde
+değil, yalnızca yükleme kabul eden `api.actos.com.tr` ve `actos.com.tr`
+sunucu bloklarında `36m` (36 MiB) olarak ayarlanır. Backend
+`CREATE_CONTENT_BODY_LIMIT` ile 34 MiB kabul ettiğinden (4×8 MiB görsel +
+multipart payı), 2 MiB ekstra pay bırakılarak sınırı aşan isteklerin nginx'in
+HTML 413 sayfası yerine API'nin kendi problem yanıtını alması sağlanır.
+Salt okunur `media.actos.com.tr` hostunda nginx varsayılanı olan `1m` geçerli
+kalır. Frontend deposundaki `PUBLISH.md` dosyasında da aynı `36m` değeri
+tutulmalıdır.
+
 ### 3.4 Cloudflare ve gerçek IP — atlanamaz
 
 Proxy açıkken sunucuya gelen isteklerin kaynak IP'si Cloudflare'dir.
