@@ -283,10 +283,15 @@ impl<'a> ContentDetails<'a> {
         headers: &HeaderMap,
     ) -> Result<Self, ApiError> {
         let mut content_ids = Vec::new();
+        let mut attachment_ids = HashSet::new();
         let mut author_ids = HashSet::new();
         for content in contents {
             if content.deleted_at.is_none() {
                 content_ids.push(content.id);
+                attachment_ids.insert(content.id);
+                if let Some(preview) = &content.cross_post {
+                    attachment_ids.insert(preview.source_id);
+                }
             }
             author_ids.insert(content.author.id);
             if let Some(preview) = &content.cross_post {
@@ -295,9 +300,10 @@ impl<'a> ContentDetails<'a> {
         }
 
         let author_ids: Vec<_> = author_ids.into_iter().collect();
+        let attachment_ids: Vec<_> = attachment_ids.into_iter().collect();
         let (avatars, attachments, views) = tokio::try_join!(
             actos_core::actor::avatar_keys_for(state.db(), &author_ids),
-            attachment::list_for_contents(state.db(), &content_ids),
+            attachment::list_for_contents(state.db(), &attachment_ids),
             views::totals_for(state.db(), &content_ids),
         )
         .map_err(|e| ApiError::new(e).with_request_id(headers))?;
@@ -460,26 +466,41 @@ fn content_summary(
     // istemci mezar taşı çizer, §8).
     let cross_post = match &content.cross_post {
         None => None,
-        Some(preview) => Some(CrossPostPreviewSummary {
-            id: id_codec.encode::<ContentIdKind>(preview.source_id)?,
-            title: preview.title.clone(),
-            // Kaynağın yazarı silinmişse içerik yazarındaki maskeleme
-            // kuralının aynısı uygulanıyor (bkz. `masked_actor_summary`).
-            author: if preview.author_deleted {
-                masked_actor_summary(&preview.author, id_codec)?
-            } else {
-                actor_summary(
-                    &preview.author,
-                    details.avatar_url(preview.author.id),
-                    id_codec,
-                )?
-            },
-            community: preview
-                .community
-                .as_ref()
-                .map(|reference| community_ref_summary(reference, id_codec))
-                .transpose()?,
-        }),
+        Some(preview) => {
+            let preview_attachments = details
+                .attachments
+                .get(&preview.source_id)
+                .into_iter()
+                .flatten()
+                .map(|attachment| {
+                    attachment_response(attachment, id_codec, details.state.storage())
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+
+            Some(CrossPostPreviewSummary {
+                id: id_codec.encode::<ContentIdKind>(preview.source_id)?,
+                title: preview.title.clone(),
+                body: preview.body.clone(),
+                body_format: body_format_str(preview.body_format).to_owned(),
+                attachments: preview_attachments,
+                // Kaynağın yazarı silinmişse içerik yazarındaki maskeleme
+                // kuralının aynısı uygulanıyor (bkz. `masked_actor_summary`).
+                author: if preview.author_deleted {
+                    masked_actor_summary(&preview.author, id_codec)?
+                } else {
+                    actor_summary(
+                        &preview.author,
+                        details.avatar_url(preview.author.id),
+                        id_codec,
+                    )?
+                },
+                community: preview
+                    .community
+                    .as_ref()
+                    .map(|reference| community_ref_summary(reference, id_codec))
+                    .transpose()?,
+            })
+        }
     };
 
     Ok(ContentSummary {

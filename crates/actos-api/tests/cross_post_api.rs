@@ -350,6 +350,9 @@ async fn bagimsiz_paylastan_capraz_gonderi(pool: PgPool) {
     assert_eq!(cp["body"], json!(""), "çapraz-gönderinin gövdesi boş");
     assert_eq!(cp["cross_post"]["id"], json!(kaynak_id));
     assert_eq!(cp["cross_post"]["title"], json!("kaynak başlık"));
+    assert_eq!(cp["cross_post"]["body"], json!("kaynak gövde"));
+    assert_eq!(cp["cross_post"]["body_format"], json!("markdown"));
+    assert_eq!(cp["cross_post"]["attachments"], json!([]));
     assert_eq!(
         cp["cross_post"]["author"]["username"],
         json!("cp_ana_yazar")
@@ -582,10 +585,30 @@ async fn akisler_onizlemeyi_cozer(pool: PgPool) {
 
     create_community(&router, &sahip_key, "cp_akis", "public").await;
     let cid = community_id(&raw_pool, "cp_akis").await;
-    let _ = (sahip_id, cid);
+    let _ = cid;
 
-    let kaynak = create_post(&router, &sahip_key, "akis kaynağı", "gövde", None).await;
+    let kaynak = create_post(
+        &router,
+        &sahip_key,
+        "akis kaynağı",
+        "kaynak **gövde**",
+        None,
+    )
+    .await;
     let kaynak_id = kaynak["id"].as_str().expect("id").to_owned();
+    let codec = IdCodec::new(&test_config().security.id_obfuscation_key).expect("codec");
+    let kaynak_raw_id = codec
+        .decode::<actos_core::id::Content>(&kaynak_id)
+        .expect("decode");
+    sqlx::query(
+        "INSERT INTO attachments (actor_id, content_id, object_key, byte_size, mime_type, width, height, checksum_sha256)
+         VALUES ($1, $2, 'uploads/cp-preview-test.webp', 1234, 'image/webp', 640, 480, repeat('a', 64))",
+    )
+    .bind(sahip_id)
+    .bind(kaynak_raw_id)
+    .execute(&raw_pool)
+    .await
+    .expect("seed attachment");
 
     let cp_feed = cross_post(&router, &sahip_key, &kaynak_id, None).await;
     let cp_feed_id = cp_feed["id"].as_str().expect("id").to_owned();
@@ -598,6 +621,18 @@ async fn akisler_onizlemeyi_cozer(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{feed}");
     let item = find_by_id(&feed, "posts", &cp_feed_id).expect("feed'de çapraz-gönderi olmalı");
     assert_eq!(item["cross_post"]["id"], json!(kaynak_id));
+    assert_eq!(item["cross_post"]["body"], json!("kaynak **gövde**"));
+    assert_eq!(item["cross_post"]["body_format"], json!("markdown"));
+    let feed_atts = item["cross_post"]["attachments"]
+        .as_array()
+        .expect("attachments array");
+    assert_eq!(feed_atts.len(), 1);
+    assert_eq!(
+        feed_atts[0]["url"],
+        json!("http://127.0.0.1:1/test-bucket/uploads/cp-preview-test.webp")
+    );
+    assert_eq!(feed_atts[0]["width"], json!(640));
+    assert_eq!(feed_atts[0]["height"], json!(480));
 
     // Topluluk akışı (anonim; public topluluk okunabilir).
     let (status, community_feed, _) = send(
@@ -609,6 +644,11 @@ async fn akisler_onizlemeyi_cozer(pool: PgPool) {
     let item = find_by_id(&community_feed, "posts", &cp_community_id)
         .expect("topluluk akışında çapraz-gönderi olmalı");
     assert_eq!(item["cross_post"]["id"], json!(kaynak_id));
+    assert_eq!(item["cross_post"]["body"], json!("kaynak **gövde**"));
+    assert_eq!(
+        item["cross_post"]["attachments"].as_array().map(Vec::len),
+        Some(1)
+    );
 }
 
 /// Arama çapraz-gönderiyi bulduğunda önizlemeyi çözer.

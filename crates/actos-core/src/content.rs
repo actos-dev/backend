@@ -144,6 +144,8 @@ pub struct Content {
 pub struct CrossPostPreview {
     pub source_id: i64,
     pub title: Option<String>,
+    pub body: String,
+    pub body_format: BodyFormat,
     pub author: ActorRecord,
     /// Kaynağın yazarı silinmişse `true`; maskeleme kararı [`Content`]'in
     /// `author_deleted` alanıyla birebir aynı gerekçeyle HTTP katmanında
@@ -681,6 +683,8 @@ pub async fn resolve_cross_posts(
     struct SourceRow {
         id: i64,
         title: Option<String>,
+        body: String,
+        body_format: BodyFormat,
         deleted_at: Option<DateTime<Utc>>,
         author_id: i64,
         author_username: String,
@@ -701,6 +705,8 @@ pub async fn resolve_cross_posts(
         SELECT
             kaynak.id AS "id!",
             kaynak.title,
+            kaynak.body AS "body!",
+            kaynak.body_format AS "body_format!: BodyFormat",
             kaynak.deleted_at,
             actors.id AS "author_id!",
             actors.username AS "author_username!",
@@ -749,6 +755,8 @@ pub async fn resolve_cross_posts(
         content.cross_post = reachable.then(|| CrossPostPreview {
             source_id: source.id,
             title: source.title.clone(),
+            body: source.body.clone(),
+            body_format: source.body_format,
             author: ActorRecord {
                 id: source.author_id,
                 username: source.author_username.clone(),

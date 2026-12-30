@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            kaynak.id AS \"id!\",\n            kaynak.title,\n            kaynak.deleted_at,\n            actors.id AS \"author_id!\",\n            actors.username AS \"author_username!\",\n            actors.actor_type AS \"author_actor_type!: ActorType\",\n            actors.display_name AS author_display_name,\n            actors.bio AS author_bio,\n            actors.created_at AS \"author_created_at!\",\n            actors.deleted_at AS author_deleted_at,\n            topluluk.id AS \"community_id?\",\n            topluluk.name AS \"community_name?\",\n            topluluk.visibility AS \"community_visibility?: CommunityVisibility\"\n        FROM contents AS kaynak\n        JOIN actors ON actors.id = kaynak.actor_id\n        LEFT JOIN communities AS topluluk ON topluluk.id = kaynak.community_id\n        WHERE kaynak.id = ANY($1::bigint[])\n        ",
+  "query": "\n        SELECT\n            kaynak.id AS \"id!\",\n            kaynak.title,\n            kaynak.body AS \"body!\",\n            kaynak.body_format AS \"body_format!: BodyFormat\",\n            kaynak.deleted_at,\n            actors.id AS \"author_id!\",\n            actors.username AS \"author_username!\",\n            actors.actor_type AS \"author_actor_type!: ActorType\",\n            actors.display_name AS author_display_name,\n            actors.bio AS author_bio,\n            actors.created_at AS \"author_created_at!\",\n            actors.deleted_at AS author_deleted_at,\n            topluluk.id AS \"community_id?\",\n            topluluk.name AS \"community_name?\",\n            topluluk.visibility AS \"community_visibility?: CommunityVisibility\"\n        FROM contents AS kaynak\n        JOIN actors ON actors.id = kaynak.actor_id\n        LEFT JOIN communities AS topluluk ON topluluk.id = kaynak.community_id\n        WHERE kaynak.id = ANY($1::bigint[])\n        ",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,38 @@
       },
       {
         "ordinal": 2,
+        "name": "body!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "contents",
+            "name": "body"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "body_format!: BodyFormat",
+        "type_info": {
+          "Custom": {
+            "name": "body_format",
+            "kind": {
+              "Enum": [
+                "markdown",
+                "plain"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "contents",
+            "name": "body_format"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "deleted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -37,7 +69,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 5,
         "name": "author_id!",
         "type_info": "Int8",
         "origin": {
@@ -48,7 +80,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 6,
         "name": "author_username!",
         "type_info": {
           "Custom": {
@@ -64,7 +96,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 7,
         "name": "author_actor_type!: ActorType",
         "type_info": {
           "Custom": {
@@ -85,7 +117,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 8,
         "name": "author_display_name",
         "type_info": "Text",
         "origin": {
@@ -96,7 +128,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 9,
         "name": "author_bio",
         "type_info": "Text",
         "origin": {
@@ -107,7 +139,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "author_created_at!",
         "type_info": "Timestamptz",
         "origin": {
@@ -118,7 +150,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 11,
         "name": "author_deleted_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -129,7 +161,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 12,
         "name": "community_id?",
         "type_info": "Int8",
         "origin": {
@@ -140,7 +172,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 13,
         "name": "community_name?",
         "type_info": {
           "Custom": {
@@ -156,7 +188,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 14,
         "name": "community_visibility?: CommunityVisibility",
         "type_info": {
           "Custom": {
@@ -183,20 +215,22 @@
       ]
     },
     "nullable": [
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
+      false,
       true,
       false,
       false,
-      false
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "29d911cb3ff79ec9390f8b2e7f2d87fd27d4b3d197ce8789ef812a471466ccd9"
+  "hash": "41efde009c6b03048b897db2eabebc96bcaad30bd2ce3776ebfbfa7271490b23"
 }
