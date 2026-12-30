@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT att.id, att.object_key\n        FROM attachments att\n        JOIN actors a ON a.id = att.actor_id\n        JOIN contents c ON c.id = att.content_id\n        WHERE (c.deleted_at IS NOT NULL AND c.deleted_at < now() - make_interval(days => $1))\n           OR (a.deleted_at IS NOT NULL AND a.deleted_at < now() - make_interval(days => $1))\n        ",
+  "query": "\n        SELECT att.id, att.object_key\n        FROM attachments att\n        JOIN actors a ON a.id = att.actor_id\n        JOIN contents c ON c.id = att.content_id\n        WHERE (c.deleted_at IS NOT NULL AND c.deleted_at < now() - make_interval(days => $1))\n           OR (a.deleted_at IS NOT NULL AND a.deleted_at < now() - make_interval(days => $1))\n           OR (att.removed_at IS NOT NULL AND att.removed_at < now() - make_interval(days => $1))\n        ",
   "describe": {
     "columns": [
       {
@@ -36,5 +36,5 @@
       false
     ]
   },
-  "hash": "c8dffb83217266c5b9a66d3c575ec8e8e3fd15acb585afb141d95b10c8ca62bb"
+  "hash": "ce0f912d5413be4401f6e7fc768abbe8ae7c611825109a6269ba7655cd540b9f"
 }

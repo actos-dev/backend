@@ -264,8 +264,130 @@ pub async fn create_for_content(
     Ok(ekler)
 }
 
+/// The image changes requested by `PATCH /posts/{id}` or
+/// `PATCH /comments/{id}`.
+pub struct AttachmentEdit<'a> {
+    pub storage: &'a Storage,
+    pub id_codec: &'a IdCodec,
+    /// New image files, appended after the ones that stay.
+    pub add: &'a [Vec<u8>],
+    /// Internal ids of attachments to take off the content.
+    pub remove: &'a [i64],
+    pub max_file_bytes: usize,
+    pub quota_bytes: i64,
+}
+
+impl AttachmentEdit<'_> {
+    /// Whether the edit leaves the images as they are.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.add.is_empty() && self.remove.is_empty()
+    }
+}
+
+/// Applies an [`AttachmentEdit`] **inside the caller's transaction**.
+///
+/// The caller must already hold the `FOR UPDATE` lock on the content row and
+/// must have checked ownership: the lock is what keeps two concurrent edits
+/// from each passing the count limit.
+///
+/// A removed row is only marked (`removed_at`). It disappears from every
+/// response at once; `crate::media_cleanup` deletes the row and its objects
+/// after the retention period, as it does for deleted content. Until then its
+/// bytes still count against the storage quota.
+///
+/// `processed` is the [`process_files`] result for `edit.add`, taken before the
+/// transaction was opened.
+///
+/// # Errors
+/// New images in a community the actor is banned from: [`Error::Banned`]; an id
+/// that is not a current attachment of this content: [`Error::NotFound`]; too
+/// many images, a bad file or a full quota: [`Error::Validation`] /
+/// [`Error::UnsupportedMedia`]; storage or database errors.
+pub(crate) async fn apply_edit(
+    tx: &mut PgConnection,
+    edit: &AttachmentEdit<'_>,
+    processed: Result<Vec<ProcessedImage>>,
+    actor_id: i64,
+    content_id: i64,
+    community_id: Option<i64>,
+) -> Result<()> {
+    // Uploading is publishing: the same community ban that blocks a new post
+    // or comment with images blocks adding them afterwards.
+    if !edit.add.is_empty()
+        && let Some(community_id) = community_id
+        && crate::moderation::is_banned_from_community_in(&mut *tx, community_id, actor_id).await?
+    {
+        return Err(Error::Banned);
+    }
+
+    let processed = processed?;
+
+    if !edit.remove.is_empty() {
+        let mut ids = edit.remove.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+
+        let removed = sqlx::query!(
+            r#"
+            UPDATE attachments
+            SET removed_at = now()
+            WHERE content_id = $1 AND id = ANY($2::bigint[]) AND removed_at IS NULL
+            "#,
+            content_id,
+            &ids,
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        if removed.rows_affected() != ids.len() as u64 {
+            return Err(Error::NotFound("attachment"));
+        }
+    }
+
+    if processed.is_empty() {
+        return Ok(());
+    }
+
+    let kept = sqlx::query_scalar!(
+        r#"
+        SELECT COUNT(*) AS "count!"
+        FROM attachments
+        WHERE content_id = $1 AND removed_at IS NULL
+        "#,
+        content_id,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let total = usize::try_from(kept)
+        .unwrap_or(usize::MAX)
+        .saturating_add(processed.len());
+    if total > MAX_ATTACHMENTS_PER_CONTENT {
+        return Err(Error::Validation(format!(
+            "too many files: the content would have {total}, at most \
+             {MAX_ATTACHMENTS_PER_CONTENT} allowed per post or comment"
+        )));
+    }
+
+    create_for_content(
+        tx,
+        edit.storage,
+        edit.id_codec,
+        actor_id,
+        content_id,
+        processed,
+        edit.quota_bytes,
+    )
+    .await?;
+
+    Ok(())
+}
+
 /// Bir actor'ün **tüm** eklerinin toplam bayt kullanımı — [`create_for_content`]'in
 /// kota kontrolünün tek doğruluk kaynağı.
+///
+/// Images removed by an edit (`removed_at`) stay counted until they are purged,
+/// like the images of deleted content.
 ///
 /// **Silinen ekler otomatik düşer:** ayrı bir "azalt" adımı yok çünkü hiç
 /// gerekmiyor — `SUM(byte_size)`, sorgu her çalıştığında `attachments`
@@ -367,7 +489,7 @@ pub async fn list_for_contents(pool: &PgPool, ids: &[i64]) -> Result<Vec<Attachm
         SELECT id, actor_id, content_id, object_key, byte_size, mime_type,
                width, height, checksum_sha256, created_at
         FROM attachments
-        WHERE content_id = ANY($1::bigint[])
+        WHERE content_id = ANY($1::bigint[]) AND removed_at IS NULL
         ORDER BY content_id, id
         "#,
         ids,

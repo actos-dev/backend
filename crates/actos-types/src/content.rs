@@ -238,6 +238,10 @@ pub struct CreatePostRequest {
 /// The double-`Option` pattern of
 /// [`UpdateProfileRequest`](crate::actor::UpdateProfileRequest) is
 /// unnecessary here.
+///
+/// Images can be changed in the same request. Send this as `application/json`
+/// to edit fields and remove images, or as `multipart/form-data` (this JSON as
+/// the `payload` part plus `files` parts) to add images too.
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UpdatePostRequest {
@@ -245,6 +249,11 @@ pub struct UpdatePostRequest {
     pub body: Option<String>,
     /// Replacement tags. Omit to keep existing tags, or send an empty array to clear them.
     pub tags: Option<Vec<String>>,
+    /// External ids (`f_...`) of attachments to take off the post. Omit to keep
+    /// every image. An id that is not a current attachment of this post fails
+    /// the whole request with `404`.
+    #[serde(default)]
+    pub remove_attachment_ids: Option<Vec<String>>,
 }
 
 /// Response body of `GET /actors/{username}/posts`.
@@ -287,14 +296,18 @@ pub struct CreateCommentRequest {
 
 /// Request body of `PATCH /comments/{id}`.
 ///
-/// Unlike the post `PATCH` this is not an `Option`: the body is the only
-/// editable field of a comment, so there is no need to distinguish "which
-/// field was sent" — a comment update without a body is meaningless
-/// anyway.
+/// At least one of `body`, `remove_attachment_ids` or an uploaded file must be
+/// present. The content types are the same as for [`UpdatePostRequest`].
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UpdateCommentRequest {
-    pub body: String,
+    /// Omit to keep the current text.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// External ids (`f_...`) of attachments to take off the comment. Same
+    /// rules as [`UpdatePostRequest::remove_attachment_ids`].
+    #[serde(default)]
+    pub remove_attachment_ids: Option<Vec<String>>,
 }
 
 /// A single node in a comment tree: the content itself plus its direct

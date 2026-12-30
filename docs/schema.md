@@ -376,8 +376,10 @@ step: a row is created inside the same transaction as the content it
 belongs to (`crate::attachment::create_for_content`), with `content_id`
 already set at INSERT time — `content_id` is `NOT NULL`
 (`migrations/0027_attachments_content_id_not_null.up.sql`). Editing a post
-or comment never adds or removes attachments; they are fixed at creation
-and change only when that content is deleted.
+or comment can add images (inside the edit's transaction) and remove them.
+Removal only sets `removed_at`: the row drops out of every response at once,
+and the media purge deletes it and its objects after the retention period
+(`MEDIA_PURGE_RETENTION_DAYS`, 30 by default), like media of deleted content.
 
 **Avatars do not use this table.** `POST`/`DELETE /actors/me/avatar` write
 `actors.avatar_object_key` directly and never create a row here — see
@@ -397,6 +399,10 @@ already-existing ones.
 | `width` / `height` | `int`, null olabilir | Görsel/video ekler için; PDF gibi görsel olmayanlarda NULL. |
 | `checksum_sha256` | `text` | 64 karakter hex; bütünlük doğrulaması ve tekrar yükleme tespiti için. |
 | `created_at` | `timestamptz` | |
+| `removed_at` | `timestamptz`, null | Set when an edit removes the image. |
+
+`idx_attachments_removed (removed_at) WHERE removed_at IS NOT NULL` is for the
+media purge.
 
 `idx_attachments_content (content_id)` — bir içeriğin eklerini çekmek için.
 There is no orphan-scanning index or cleanup job any more — a row can no

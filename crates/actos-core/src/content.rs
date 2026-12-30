@@ -38,6 +38,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::{
     actor::{Page, paginate, resolve_live_actor_id, split_new_cursor},
+    attachment::AttachmentEdit,
     auth::{ActorRecord, ActorType, Grant, Permission},
     community::{CommunityRef, CommunityVisibility},
     cursor::{Cursor, SortKey},
@@ -778,7 +779,9 @@ pub async fn resolve_cross_posts(
 
 // --- Post güncelleme ---------------------------------------------------
 
-/// `PATCH /posts/{id}`: yalnızca sahibi, kısmi güncelleme (`title`/`body`).
+/// `PATCH /posts/{id}`: yalnızca sahibi, kısmi güncelleme
+/// (`title`/`body`/`tags`/images, the last through
+/// [`crate::attachment::apply_edit`] in the same transaction).
 ///
 /// Üç adım **tek transaction'da**: (1) satır `FOR UPDATE` ile kilitlenip
 /// sahiplik/silinmişlik kontrol edilir; (2) **eski hâli** `edit_history`'ye
@@ -801,8 +804,10 @@ pub async fn resolve_cross_posts(
 /// # Errors
 /// Post yoksa [`Error::NotFound`]; silinmişse [`Error::Gone`]; çağıran
 /// sahibi değilse [`Error::Forbidden`]; `title`/`body` doğrulamadan
-/// geçmezse ya da ikisi de verilmemişse [`Error::Validation`]; veritabanı
-/// hatası [`Error::Database`].
+/// geçmezse ya da hiçbir değişiklik verilmemişse [`Error::Validation`];
+/// image errors as in [`crate::attachment::apply_edit`]; veritabanı hatası
+/// [`Error::Database`].
+#[allow(clippy::too_many_arguments)]
 pub async fn update_post(
     pool: &PgPool,
     id: i64,
@@ -810,11 +815,14 @@ pub async fn update_post(
     title: Option<String>,
     body: Option<String>,
     tags: Option<&[String]>,
+    attachments: AttachmentEdit<'_>,
     viewer_communities: &[i64],
 ) -> Result<Content> {
-    if title.is_none() && body.is_none() && tags.is_none() {
+    if title.is_none() && body.is_none() && tags.is_none() && attachments.is_empty() {
         return Err(Error::Validation(
-            "at least one of title, body, or tags must be provided to update".to_owned(),
+            "at least one of title, body, tags, remove_attachment_ids, or files must be provided \
+             to update"
+                .to_owned(),
         ));
     }
 
@@ -832,11 +840,15 @@ pub async fn update_post(
 
     let tags = tags.map(normalize_tags).transpose()?;
 
+    // Outside the transaction, see [`crate::attachment::process_files`].
+    let processed =
+        crate::attachment::process_files(attachments.add, attachments.max_file_bytes).await;
+
     let mut tx = pool.begin().await?;
 
     let current = sqlx::query!(
         r#"
-        SELECT actor_id, title, body, deleted_at
+        SELECT actor_id, title, body, deleted_at, community_id
         FROM contents
         WHERE id = $1 AND content_type = 'post'::content_type
           AND content_visible_to(contents.community_id, $2::bigint[])
@@ -888,6 +900,16 @@ pub async fn update_post(
             .await?;
         attach_tags(&mut tx, id, &tags).await?;
     }
+
+    crate::attachment::apply_edit(
+        &mut tx,
+        &attachments,
+        processed,
+        actor_id,
+        id,
+        current.community_id,
+    )
+    .await?;
 
     tx.commit().await?;
 

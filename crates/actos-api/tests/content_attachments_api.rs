@@ -599,3 +599,485 @@ async fn kota_asimi_yazmayi_reddeder(pool: PgPool) {
         "kotayı aşan ikinci istek hiçbir şey yazmamalı, ilk post duruyor olmalı"
     );
 }
+
+// --- PATCH /posts/{id} and /comments/{id}: editing images -----------------
+
+fn attachment_ids(content: &Value) -> Vec<String> {
+    content["attachments"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item["id"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Creates a post with `count` images and returns the response body.
+async fn post_with_images(router: &Router, token: &str, count: u8) -> Value {
+    let files: Vec<Vec<u8>> = (0..count).map(small_png_variant).collect();
+    let (status, body) = send(
+        router,
+        multipart_content_req(
+            "POST",
+            "/posts",
+            token,
+            &json!({ "title": "Görselli post", "body": "gövde", "tags": [] }),
+            &files,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    body
+}
+
+fn content_uri(kind: &str, content: &Value) -> String {
+    format!("/{kind}/{}", content["id"].as_str().unwrap_or_default())
+}
+
+async fn get_json(router: &Router, uri: &str) -> Value {
+    let (status, body) = send(
+        router,
+        plain_json_req("GET", uri, Value::Object(serde_json::Map::new())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+#[allow(clippy::expect_used)]
+async fn removed_row_count(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM attachments WHERE removed_at IS NOT NULL")
+        .fetch_one(pool)
+        .await
+        .expect("sayılabilmeli")
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn patch_post_adds_removes_and_replaces_images(pool: PgPool) {
+    let db = pool.clone();
+    let router = build_router(pool);
+    let api_key = register(&router, "edit_images").await;
+    let created = post_with_images(&router, &api_key, 1).await;
+    let uri = content_uri("posts", &created);
+    let original = attachment_ids(&created);
+
+    // Add: the existing image stays first, the text is untouched.
+    let (status, added) = send(
+        &router,
+        multipart_content_req(
+            "PATCH",
+            &uri,
+            &api_key,
+            &json!({}),
+            &[small_png_variant(1), small_png_variant(2)],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    let after_add = attachment_ids(&added);
+    assert_eq!(after_add.len(), 3, "{added}");
+    assert_eq!(after_add[0], original[0]);
+    assert_eq!(added["body"], "gövde");
+    assert!(added["body_html"].as_str().is_some(), "{added}");
+    assert!(!added["edited_at"].is_null(), "{added}");
+
+    // Remove, through plain JSON.
+    let (status, removed) = send(
+        &router,
+        json_req(
+            "PATCH",
+            &uri,
+            &api_key,
+            json!({ "remove_attachment_ids": [after_add[1], after_add[1]] }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(
+        attachment_ids(&removed),
+        vec![after_add[0].clone(), after_add[2].clone()]
+    );
+
+    // Replace everything and edit the text in the same request.
+    let (status, replaced) = send(
+        &router,
+        multipart_content_req(
+            "PATCH",
+            &uri,
+            &api_key,
+            &json!({ "body": "yeni **gövde**", "remove_attachment_ids": attachment_ids(&removed) }),
+            &[small_png_variant(3)],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+    let after_replace = attachment_ids(&replaced);
+    assert_eq!(after_replace.len(), 1, "{replaced}");
+    assert!(!after_add.contains(&after_replace[0]), "{replaced}");
+    assert!(
+        replaced["body_html"]
+            .as_str()
+            .is_some_and(|html| html.contains("<strong>")),
+        "{replaced}"
+    );
+
+    // Every read agrees, and removed rows wait for the purge.
+    assert_eq!(
+        attachment_ids(&get_json(&router, &uri).await),
+        after_replace
+    );
+    let list = get_json(&router, "/actors/edit_images/posts").await;
+    assert_eq!(attachment_ids(&list["posts"][0]), after_replace, "{list}");
+    assert_eq!(removed_row_count(&db).await, 3);
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn patch_comment_edits_images_with_and_without_body(pool: PgPool) {
+    let router = build_router(pool);
+    let api_key = register(&router, "edit_comment_images").await;
+    let post = post_with_images(&router, &api_key, 0).await;
+    let (status, comment) = send(
+        &router,
+        json_req(
+            "POST",
+            &format!("{}/comments", content_uri("posts", &post)),
+            &api_key,
+            json!({ "body": "yorum" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{comment}");
+    let uri = content_uri("comments", &comment);
+
+    let (status, added) = send(
+        &router,
+        multipart_content_req("PATCH", &uri, &api_key, &json!({}), &[small_png()]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    assert_eq!(added["body"], "yorum");
+    assert_eq!(attachment_ids(&added).len(), 1, "{added}");
+    assert!(!added["edited_at"].is_null(), "{added}");
+
+    let (status, replaced) = send(
+        &router,
+        multipart_content_req(
+            "PATCH",
+            &uri,
+            &api_key,
+            &json!({ "body": "yeni yorum", "remove_attachment_ids": attachment_ids(&added) }),
+            &[small_png_variant(4)],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+    assert_eq!(replaced["body"], "yeni yorum");
+    assert_eq!(attachment_ids(&replaced).len(), 1, "{replaced}");
+    assert_ne!(attachment_ids(&replaced), attachment_ids(&added));
+
+    // A body-only JSON edit, the pre-existing shape, keeps the image.
+    let (status, text_only) = send(
+        &router,
+        json_req("PATCH", &uri, &api_key, json!({ "body": "son hali" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text_only}");
+    assert_eq!(attachment_ids(&text_only), attachment_ids(&replaced));
+
+    let (status, removed) = send(
+        &router,
+        json_req(
+            "PATCH",
+            &uri,
+            &api_key,
+            json!({ "remove_attachment_ids": attachment_ids(&text_only) }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(removed["attachments"], json!([]));
+
+    for nothing in [json!({}), json!({ "remove_attachment_ids": [] })] {
+        let (status, body) = send(&router, json_req("PATCH", &uri, &api_key, nothing)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn patch_enforces_the_image_limit_and_is_all_or_nothing(pool: PgPool) {
+    let router = build_router(pool);
+    let api_key = register(&router, "edit_limit").await;
+    let created = post_with_images(&router, &api_key, 3).await;
+    let uri = content_uri("posts", &created);
+    let before = attachment_ids(&created);
+    let five: Vec<Vec<u8>> = (0..5).map(small_png_variant).collect();
+
+    for (payload, files, expected) in [
+        // 3 kept + 2 new
+        (
+            json!({ "body": "olmamalı" }),
+            five[..2].to_vec(),
+            StatusCode::BAD_REQUEST,
+        ),
+        // 2 kept + 3 new: the removal must be rolled back too
+        (
+            json!({ "body": "olmamalı", "remove_attachment_ids": [before[0]] }),
+            five[..3].to_vec(),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "remove_attachment_ids": before }),
+            five.clone(),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "body": "olmamalı", "remove_attachment_ids": [before[0]] }),
+            vec![not_an_image()],
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        ),
+    ] {
+        let (status, body) = send(
+            &router,
+            multipart_content_req("PATCH", &uri, &api_key, &payload, &files),
+        )
+        .await;
+        assert_eq!(status, expected, "{body}");
+        let current = get_json(&router, &uri).await;
+        assert_eq!(attachment_ids(&current), before, "{current}");
+        assert_eq!(current["body"], "gövde", "{current}");
+        assert!(current["edited_at"].is_null(), "{current}");
+    }
+
+    // Exactly at the limit, after removing all the old ones.
+    let (status, body) = send(
+        &router,
+        multipart_content_req(
+            "PATCH",
+            &uri,
+            &api_key,
+            &json!({ "remove_attachment_ids": before }),
+            &five[..4],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(attachment_ids(&body).len(), 4, "{body}");
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn concurrent_patches_cannot_exceed_the_image_limit(pool: PgPool) {
+    let router = build_router(pool);
+    let api_key = register(&router, "edit_race").await;
+    let created = post_with_images(&router, &api_key, 3).await;
+    let uri = content_uri("posts", &created);
+
+    let request = |seed| {
+        multipart_content_req(
+            "PATCH",
+            &uri,
+            &api_key,
+            &json!({}),
+            &[small_png_variant(seed)],
+        )
+    };
+    let (first, second) = tokio::join!(send(&router, request(5)), send(&router, request(6)));
+
+    let mut statuses = [first.0, second.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::BAD_REQUEST]);
+    assert_eq!(attachment_ids(&get_json(&router, &uri).await).len(), 4);
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn patch_images_requires_ownership_of_content_and_attachment(pool: PgPool) {
+    let db = pool.clone();
+    let router = build_router(pool);
+    let owner = register(&router, "edit_owner").await;
+    let stranger = register(&router, "edit_stranger").await;
+    let mine = post_with_images(&router, &owner, 1).await;
+    let theirs = post_with_images(&router, &stranger, 1).await;
+    let uri = content_uri("posts", &mine);
+
+    for (payload, files) in [
+        (
+            json!({ "remove_attachment_ids": attachment_ids(&mine) }),
+            Vec::new(),
+        ),
+        (json!({}), vec![small_png()]),
+    ] {
+        let (status, body) = send(
+            &router,
+            multipart_content_req("PATCH", &uri, &stranger, &payload, &files),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+
+    // Another content's attachment, a malformed id, and a mix of a valid and a
+    // foreign id all fail as a whole.
+    let foreign = attachment_ids(&theirs)[0].clone();
+    for ids in [
+        vec![foreign.clone()],
+        vec!["f_nope".to_owned()],
+        vec![attachment_ids(&mine)[0].clone(), foreign.clone()],
+    ] {
+        let (status, body) = send(
+            &router,
+            json_req(
+                "PATCH",
+                &uri,
+                &owner,
+                json!({ "remove_attachment_ids": ids }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+    assert_eq!(removed_row_count(&db).await, 0);
+
+    // Removing twice: the second request is a 404.
+    let remove = json!({ "remove_attachment_ids": attachment_ids(&mine) });
+    let (status, body) = send(&router, json_req("PATCH", &uri, &owner, remove.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = send(&router, json_req("PATCH", &uri, &owner, remove)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn patch_accepts_images_above_the_default_body_limit(pool: PgPool) {
+    let router = build_router(pool);
+    let api_key = register(&router, "edit_large").await;
+    let created = post_with_images(&router, &api_key, 0).await;
+
+    // Noise does not compress: well over the 1 MiB app-wide limit.
+    let mut seed = 7u32;
+    let noise = RgbImage::from_fn(900, 900, |_, _| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let [r, g, b, _] = seed.to_be_bytes();
+        Rgb([r, g, b])
+    });
+    let large = encode_png(&noise);
+    assert!(large.len() > 1024 * 1024);
+
+    let (status, body) = send(
+        &router,
+        multipart_content_req(
+            "PATCH",
+            &content_uri("posts", &created),
+            &api_key,
+            &json!({}),
+            &[large],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(attachment_ids(&body).len(), 1, "{body}");
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn removed_images_count_against_quota_until_the_purge(pool: PgPool) {
+    let db = pool.clone();
+    let router = build_router(pool.clone());
+    let api_key = register(&router, "edit_quota").await;
+    let created = post_with_images(&router, &api_key, 1).await;
+    let uri = content_uri("posts", &created);
+    let used = created["attachments"][0]["byte_size"]
+        .as_i64()
+        .unwrap_or_default();
+
+    // Room for what is stored now, not for one image more.
+    let tight = build_router_with_config(pool.clone(), test_config_with_quota(used + 1));
+    let replace = json!({ "remove_attachment_ids": attachment_ids(&created) });
+    let (status, body) = send(
+        &tight,
+        multipart_content_req("PATCH", &uri, &api_key, &replace, &[small_png_variant(9)]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        attachment_ids(&get_json(&router, &uri).await),
+        attachment_ids(&created)
+    );
+
+    let (status, body) = send(&router, json_req("PATCH", &uri, &api_key, replace)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let storage = Storage::new(&test_storage_config());
+    let keys: Vec<String> = sqlx::query_scalar("SELECT object_key FROM attachments")
+        .fetch_all(&db)
+        .await
+        .unwrap_or_default();
+    assert_eq!(keys.len(), 1);
+
+    // Inside the retention period nothing is purged.
+    let purged = actos_core::media_cleanup::purge_deleted_media(&db, &storage, 30).await;
+    assert_eq!(purged.ok(), Some(0));
+    assert!(storage.get_object(&keys[0]).await.is_ok());
+
+    let aged = sqlx::query("UPDATE attachments SET removed_at = now() - interval '31 days'")
+        .execute(&db)
+        .await;
+    assert!(aged.is_ok());
+    let purged = actos_core::media_cleanup::purge_deleted_media(&db, &storage, 30).await;
+    assert_eq!(purged.ok(), Some(1));
+    assert!(storage.get_object(&keys[0]).await.is_err());
+    assert!(
+        storage
+            .get_object(&actos_core::attachment::thumbnail_key_for(&keys[0]))
+            .await
+            .is_err()
+    );
+    assert_eq!(removed_row_count(&db).await, 0);
+}
+
+#[sqlx::test(migrator = "actos_core::db::MIGRATOR")]
+async fn community_ban_blocks_adding_images_by_edit(pool: PgPool) {
+    let db = pool.clone();
+    let router = build_router(pool);
+    let api_key = register(&router, "edit_banned").await;
+    let (status, community) = send(
+        &router,
+        json_req(
+            "POST",
+            "/communities",
+            &api_key,
+            json!({ "name": "gorsel_kulubu", "description": "test", "visibility": "public" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{community}");
+    let (status, post) = send(
+        &router,
+        json_req(
+            "POST",
+            "/posts",
+            &api_key,
+            json!({ "title": "Toplulukta", "body": "x", "tags": [], "community": "gorsel_kulubu" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{post}");
+    let banned = sqlx::query(
+        "INSERT INTO bans (actor_id, banned_by, reason, community_id)
+         SELECT c.actor_id, c.actor_id, 'test', c.community_id
+         FROM contents c WHERE c.community_id IS NOT NULL",
+    )
+    .execute(&db)
+    .await;
+    assert!(banned.is_ok(), "{banned:?}");
+
+    let (status, body) = send(
+        &router,
+        multipart_content_req(
+            "PATCH",
+            &content_uri("posts", &post),
+            &api_key,
+            &json!({}),
+            &[small_png()],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}

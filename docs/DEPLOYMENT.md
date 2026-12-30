@@ -276,6 +276,10 @@ bırakıp yalnızca API imajını geri alın. Eski migration job'ı gömülü li
 0037'yi tanımaz, bu yüzden onun yerine güncel migration job'ını koruyun
 veya geri alınan API'yi `--no-deps` ile başlatın.
 
+0038 de yalnız ekleme yapar (`attachments.removed_at`); aynı yöntem geçerlidir.
+Dikkat: eski API imajı bu sütunu bilmez, düzenlemeyle kaldırılmış görselleri
+yeni imaja dönülene kadar yeniden gösterir.
+
 Frontend deposunda aynı desen iki iş akışıyla uygulanır:
 
 - `frontend/.github/workflows/ci.yml` — `check` (lint, typecheck, test,

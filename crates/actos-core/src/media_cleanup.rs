@@ -1,5 +1,5 @@
 //! Periodic purge of media objects belonging to soft-deleted actors and
-//! contents past the retention window.
+//! contents past the retention window, and of images removed by an edit.
 //!
 //! Uses a dedicated PostgreSQL advisory lock (distinct from `tag::cleanup_unused`,
 //! `feed::recompute_hot_scores`, and `moderation::run_pending_jobs`) so only one
@@ -149,6 +149,7 @@ async fn purge_with_lock(
         JOIN contents c ON c.id = att.content_id
         WHERE (c.deleted_at IS NOT NULL AND c.deleted_at < now() - make_interval(days => $1))
            OR (a.deleted_at IS NOT NULL AND a.deleted_at < now() - make_interval(days => $1))
+           OR (att.removed_at IS NOT NULL AND att.removed_at < now() - make_interval(days => $1))
         "#,
         days,
     )

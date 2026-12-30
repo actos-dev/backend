@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT actor_id, title, body, deleted_at\n        FROM contents\n        WHERE id = $1 AND content_type = 'post'::content_type\n          AND content_visible_to(contents.community_id, $2::bigint[])\n        FOR UPDATE\n        ",
+  "query": "\n        SELECT actor_id, body, deleted_at, community_id\n        FROM contents\n        WHERE id = $1 AND content_type = 'comment'::content_type\n          AND content_visible_to(contents.community_id, $2::bigint[])\n        FOR UPDATE\n        ",
   "describe": {
     "columns": [
       {
@@ -16,17 +16,6 @@
       },
       {
         "ordinal": 1,
-        "name": "title",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "contents",
-            "name": "title"
-          }
-        }
-      },
-      {
-        "ordinal": 2,
         "name": "body",
         "type_info": "Text",
         "origin": {
@@ -37,13 +26,24 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 2,
         "name": "deleted_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "contents",
             "name": "deleted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "community_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "contents",
+            "name": "community_id"
           }
         }
       }
@@ -56,10 +56,10 @@
     },
     "nullable": [
       false,
-      true,
       false,
+      true,
       true
     ]
   },
-  "hash": "3ccc1774f787fb2e5b21ea4bb9d89e54b632d9cc76a4680455c6fed80dcedbc0"
+  "hash": "f9743d645b5e12b8a06cbeb95813f5c41f065974b70a5471f9a7764224f32738"
 }

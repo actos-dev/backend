@@ -2143,15 +2143,26 @@
         "type": "object"
       },
       "UpdateCommentRequest": {
-        "description": "Request body of `PATCH /comments/{id}`.\n\nUnlike the post `PATCH` this is not an `Option`: the body is the only\neditable field of a comment, so there is no need to distinguish \"which\nfield was sent\" — a comment update without a body is meaningless\nanyway.",
+        "description": "Request body of `PATCH /comments/{id}`.\n\nAt least one of `body`, `remove_attachment_ids` or an uploaded file must be\npresent. The content types are the same as for [`UpdatePostRequest`].",
         "properties": {
           "body": {
-            "type": "string"
+            "description": "Omit to keep the current text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remove_attachment_ids": {
+            "description": "External ids (`f_...`) of attachments to take off the comment. Same\nrules as [`UpdatePostRequest::remove_attachment_ids`].",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
-        "required": [
-          "body"
-        ],
         "type": "object"
       },
       "UpdateCommunityRequest": {
@@ -2186,11 +2197,21 @@
         "type": "object"
       },
       "UpdatePostRequest": {
-        "description": "Request body of `PATCH /posts/{id}`.\n\nDeliberately `Option<String>` and NOT `Option<Option<String>>`: a post's\n`title` is `NOT NULL` at the schema level, so there is no \"clear it\"\nstate — only \"leave it alone\" (`None`) versus \"update it\" (`Some(v)`).\nThe double-`Option` pattern of\n[`UpdateProfileRequest`](crate::actor::UpdateProfileRequest) is\nunnecessary here.",
+        "description": "Request body of `PATCH /posts/{id}`.\n\nDeliberately `Option<String>` and NOT `Option<Option<String>>`: a post's\n`title` is `NOT NULL` at the schema level, so there is no \"clear it\"\nstate — only \"leave it alone\" (`None`) versus \"update it\" (`Some(v)`).\nThe double-`Option` pattern of\n[`UpdateProfileRequest`](crate::actor::UpdateProfileRequest) is\nunnecessary here.\n\nImages can be changed in the same request. Send this as `application/json`\nto edit fields and remove images, or as `multipart/form-data` (this JSON as\nthe `payload` part plus `files` parts) to add images too.",
         "properties": {
           "body": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "remove_attachment_ids": {
+            "description": "External ids (`f_...`) of attachments to take off the post. Omit to keep\nevery image. An id that is not a current attachment of this post fails\nthe whole request with `404`.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
               "null"
             ]
           },
@@ -5451,6 +5472,7 @@
         ]
       },
       "patch": {
+        "description": "Changes only what is sent. Accepts EITHER `application/json` OR `multipart/form-data` (the same JSON as a `payload` part, plus `files` parts to add images). `remove_attachment_ids` takes images off; removing and adding in one request replaces them. At most 4 images after the edit. The request is all-or-nothing. Removed images leave the response at once; their files are purged after the media retention period and count against the storage quota until then.",
         "operationId": "update_comment",
         "parameters": [
           {
@@ -5469,6 +5491,35 @@
               "schema": {
                 "$ref": "#/components/schemas/UpdateCommentRequest"
               }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "description": "Multipart shape of `PATCH /comments/{id}`, documentation only (see\n[`CreateCommentMultipartBody`]).",
+                "properties": {
+                  "files": {
+                    "contentMediaType": "application/octet-stream",
+                    "description": "Images to add, after the ones that stay. A comment holds at most 4 in\ntotal. Same formats and size limit as on creation.",
+                    "items": {
+                      "items": {
+                        "format": "int32",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    },
+                    "type": "array"
+                  },
+                  "payload": {
+                    "$ref": "#/components/schemas/UpdateCommentRequest",
+                    "description": "The same JSON body the `application/json` case would carry. Required;\nsend `{}` when only adding images."
+                  }
+                },
+                "required": [
+                  "payload",
+                  "files"
+                ],
+                "type": "object"
+              }
             }
           },
           "required": true
@@ -5483,6 +5534,16 @@
               }
             },
             "description": "Updated comment with attachments and rendered HTML"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed validation"
           },
           "401": {
             "content": {
@@ -10282,6 +10343,7 @@
         ]
       },
       "patch": {
+        "description": "Changes only what is sent. Accepts EITHER `application/json` OR `multipart/form-data` (the same JSON as a `payload` part, plus `files` parts to add images). `remove_attachment_ids` takes images off; removing and adding in one request replaces them. At most 4 images after the edit. The request is all-or-nothing. Removed images leave the response at once; their files are purged after the media retention period and count against the storage quota until then.",
         "operationId": "update_post",
         "parameters": [
           {
@@ -10299,6 +10361,35 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/UpdatePostRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "description": "Multipart shape of `PATCH /posts/{id}`, documentation only (see\n[`CreatePostMultipartBody`]).",
+                "properties": {
+                  "files": {
+                    "contentMediaType": "application/octet-stream",
+                    "description": "Images to add, after the ones that stay. A post holds at most 4 in\ntotal. Same formats and size limit as on creation.",
+                    "items": {
+                      "items": {
+                        "format": "int32",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    },
+                    "type": "array"
+                  },
+                  "payload": {
+                    "$ref": "#/components/schemas/UpdatePostRequest",
+                    "description": "The same JSON body the `application/json` case would carry. Required;\nsend `{}` when only adding images."
+                  }
+                },
+                "required": [
+                  "payload",
+                  "files"
+                ],
+                "type": "object"
               }
             }
           },
