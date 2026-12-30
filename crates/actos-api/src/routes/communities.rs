@@ -165,7 +165,11 @@ fn community_summary(
     summary = "Create a community",
     description = "The creator becomes the owner and the first member. An actor may own at most \
         3 communities. `visibility` may be `public` (default) or `private`; a private \
-        community is unlisted and only its members can see inside.",
+        community is unlisted and only its members can see inside. Validation and conflict \
+        responses include structured `errors` entries with `field`, `reason`, `message`, and \
+        optional `invalid_chars` (e.g. `non_ascii_characters`, `uppercase_characters`, \
+        `invalid_characters`, `too_short`, `too_long`, `reserved_name`, `already_taken`, \
+        `empty`, or `community_limit_reached`).",
     security(("api_key" = [])),
     request_body = CreateCommunityRequest,
     responses(
@@ -197,7 +201,45 @@ async fn create_community(
         visibility,
     )
     .await
-    .map_err(|e| ApiError::new(e).with_request_id(&headers))?;
+    .map_err(|e| {
+        let field_errors = match &e {
+            Error::Validation(_) => {
+                let mut errors = actos_core::text::validate_community_name_detailed(&req.name)
+                    .err()
+                    .unwrap_or_default();
+                if let Some(desc_err) =
+                    core_community::description_validation_error(&req.description)
+                {
+                    errors.push(desc_err);
+                }
+                if errors.is_empty() {
+                    errors.push(actos_types::FieldError {
+                        field: "owner".to_owned(),
+                        reason: "community_limit_reached".to_owned(),
+                        message: format!(
+                            "an actor may own at most {} communities",
+                            core_community::MAX_COMMUNITIES_PER_OWNER
+                        ),
+                        invalid_chars: Vec::new(),
+                    });
+                }
+                errors
+            }
+            Error::Conflict(_) => {
+                let normalized = actos_core::text::normalize_text(&req.name);
+                vec![actos_types::FieldError {
+                    field: "name".to_owned(),
+                    reason: "already_taken".to_owned(),
+                    message: format!("community name \"{normalized}\" is already taken"),
+                    invalid_chars: Vec::new(),
+                }]
+            }
+            _ => Vec::new(),
+        };
+        ApiError::new(e)
+            .with_request_id(&headers)
+            .with_field_errors(field_errors)
+    })?;
 
     // Oluşturan kişi sahibidir, sahip de her zaman üyedir.
     let summary = community_summary(&community, &state, true)

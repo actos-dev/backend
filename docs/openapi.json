@@ -1153,6 +1153,36 @@
         ],
         "type": "string"
       },
+      "FieldError": {
+        "description": "Structured field-level validation or conflict detail included in RFC 9457\nproblem bodies when an endpoint can identify the exact rule violated.",
+        "properties": {
+          "field": {
+            "description": "Field name in the request payload (e.g. `\"name\"`, `\"description\"`).",
+            "type": "string"
+          },
+          "invalid_chars": {
+            "description": "Deduplicated offending characters when applicable (capped).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "Actionable human-readable explanation of what is allowed.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Stable machine-readable reason code (e.g. `\"non_ascii_characters\"`,\n`\"uppercase_characters\"`, `\"invalid_characters\"`, `\"too_short\"`,\n`\"too_long\"`, `\"reserved_name\"`, `\"already_taken\"`, `\"empty\"`,\n`\"community_limit_reached\"`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "reason",
+          "message"
+        ],
+        "type": "object"
+      },
       "InboxResponse": {
         "description": "Response of `GET /me/inbox`.",
         "properties": {
@@ -1521,6 +1551,13 @@
               "string",
               "null"
             ]
+          },
+          "errors": {
+            "description": "Structured field-level details for actionable client validation feedback.",
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "type": "array"
           },
           "legal": {
             "oneOf": [
@@ -5447,7 +5484,7 @@
         ]
       },
       "post": {
-        "description": "The creator becomes the owner and the first member. An actor may own at most 3 communities. `visibility` may be `public` (default) or `private`; a private community is unlisted and only its members can see inside.",
+        "description": "The creator becomes the owner and the first member. An actor may own at most 3 communities. `visibility` may be `public` (default) or `private`; a private community is unlisted and only its members can see inside. Validation and conflict responses include structured `errors` entries with `field`, `reason`, `message`, and optional `invalid_chars` (e.g. `non_ascii_characters`, `uppercase_characters`, `invalid_characters`, `too_short`, `too_long`, `reserved_name`, `already_taken`, `empty`, or `community_limit_reached`).",
         "operationId": "create_community",
         "requestBody": {
           "content": {

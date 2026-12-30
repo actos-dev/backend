@@ -239,22 +239,38 @@ pub(crate) struct CommunityLookup {
 /// # Errors
 /// Normalize edildikten sonra boşsa ya da `10000` karakteri aşarsa
 /// [`Error::Validation`].
-fn validate_description(raw: &str) -> Result<String> {
+/// Returns a structured validation error for a community description if invalid.
+#[must_use]
+pub fn description_validation_error(raw: &str) -> Option<actos_types::FieldError> {
     let normalized = text::normalize_text(raw);
     let len = normalized.chars().count();
 
     if len == 0 {
-        return Err(Error::Validation(
-            "community description cannot be empty".to_owned(),
-        ));
+        Some(actos_types::FieldError {
+            field: "description".to_owned(),
+            reason: "empty".to_owned(),
+            message: "community description cannot be empty".to_owned(),
+            invalid_chars: Vec::new(),
+        })
+    } else if len > DESCRIPTION_MAX {
+        Some(actos_types::FieldError {
+            field: "description".to_owned(),
+            reason: "too_long".to_owned(),
+            message: format!(
+                "community description can be at most {DESCRIPTION_MAX} characters (received: {len} characters)"
+            ),
+            invalid_chars: Vec::new(),
+        })
+    } else {
+        None
     }
-    if len > DESCRIPTION_MAX {
-        return Err(Error::Validation(format!(
-            "community description can be at most {DESCRIPTION_MAX} characters (received: {len} characters)"
-        )));
-    }
+}
 
-    Ok(normalized)
+fn validate_description(raw: &str) -> Result<String> {
+    if let Some(err) = description_validation_error(raw) {
+        return Err(Error::Validation(err.message));
+    }
+    Ok(text::normalize_text(raw))
 }
 
 fn validate_rules(rules: &[CommunityRule]) -> Result<Json<Vec<CommunityRule>>> {

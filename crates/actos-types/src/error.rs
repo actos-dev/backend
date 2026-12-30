@@ -42,6 +42,25 @@ pub enum ErrorCode {
     Internal,
 }
 
+/// Structured field-level validation or conflict detail included in RFC 9457
+/// problem bodies when an endpoint can identify the exact rule violated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FieldError {
+    /// Field name in the request payload (e.g. `"name"`, `"description"`).
+    pub field: String,
+    /// Stable machine-readable reason code (e.g. `"non_ascii_characters"`,
+    /// `"uppercase_characters"`, `"invalid_characters"`, `"too_short"`,
+    /// `"too_long"`, `"reserved_name"`, `"already_taken"`, `"empty"`,
+    /// `"community_limit_reached"`).
+    pub reason: String,
+    /// Actionable human-readable explanation of what is allowed.
+    pub message: String,
+    /// Deduplicated offending characters when applicable (capped).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invalid_chars: Vec<String>,
+}
+
 impl ErrorCode {
     /// The HTTP status code corresponding to this error code.
     ///

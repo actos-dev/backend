@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use actos_core::Error;
 use actos_types::{
-    ErrorCode,
+    ErrorCode, FieldError,
     legal::{CURRENT_LEGAL_VERSION, LegalProblemLinks},
 };
 use axum::{
@@ -33,6 +33,7 @@ use crate::telemetry::REQUEST_ID_HEADER;
 pub struct ApiError {
     inner: Arc<Error>,
     request_id: Option<String>,
+    errors: Vec<FieldError>,
 }
 
 impl ApiError {
@@ -41,6 +42,7 @@ impl ApiError {
         Self {
             inner: Arc::new(inner),
             request_id: None,
+            errors: Vec::new(),
         }
     }
 
@@ -51,6 +53,7 @@ impl ApiError {
         Self {
             inner,
             request_id: None,
+            errors: Vec::new(),
         }
     }
 
@@ -62,6 +65,14 @@ impl ApiError {
             .get(REQUEST_ID_HEADER)
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
+        self
+    }
+
+    /// Attaches structured field-level validation or conflict details to the
+    /// problem response body.
+    #[must_use]
+    pub fn with_field_errors(mut self, errors: Vec<FieldError>) -> Self {
+        self.errors = errors;
         self
     }
 }
@@ -105,6 +116,9 @@ pub(crate) struct ProblemDetails {
     /// Links to legal documents, populated on `TERMS_ACCEPTANCE_REQUIRED` responses.
     #[serde(skip_serializing_if = "Option::is_none")]
     legal: Option<LegalProblemLinks>,
+    /// Structured field-level details for actionable client validation feedback.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    errors: Vec<FieldError>,
 }
 
 impl IntoResponse for ApiError {
@@ -150,6 +164,7 @@ impl IntoResponse for ApiError {
             code,
             request_id: self.request_id.clone(),
             legal,
+            errors: self.errors,
         };
 
         let mut response = (status, Json(body)).into_response();
