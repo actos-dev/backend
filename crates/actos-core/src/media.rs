@@ -35,6 +35,15 @@
 //! 90°'lik dönüşler ikinci bir piksel tamponu istiyor, yani en kötü durumda
 //! kod çözme tavanının iki katı (~512 MiB) kısa süreliğine ayrılıyor.
 //!
+//! PNG'de standart `eXIf` parçası `IDAT` öncesinde de sonrasında (trailing) da
+//! okunuyor (`png_yonelimi`, sıfır ayırma, boyu dosya ile sınırlı). Eski PNG
+//! metin parçalarında (`tEXt`/`zTXt`/`iTXt`, ör. ImageMagick `Raw profile type
+//! exif`) saklanan EXIF **bilinçli olarak desteklenmiyor**: modern araçlar
+//! standart `eXIf` parçasını kullanıyor; `zTXt` açmak kendi sıkıştırma
+//! bombası yüzeyini getiriyor ve hex-kodlu özel profiller nadir eski dosyalar
+//! için bellek bütçesi ve ayrıştırıcı karmaşıklığına değmiyor. Bu parçalar
+//! sessizce atlanır ve hiçbir yüklemeyi reddettirmez.
+//!
 //! ## Çıktı kodlaması
 //!
 //! Çıktı her zaman WebP, ama kaynağa göre iki kipte:
@@ -320,15 +329,47 @@ fn kod_coz(
 
     // WebP çözücüsünün `orientation()`'ı kullanılmıyor: `EXIF` parçasını
     // başlığın iddia ettiği boyda (4 GB'a kadar) ayırıyor.
-    let yonelim = if mime == "image/webp" {
-        webp_yonelimi(bytes)
-    } else {
-        cozucu.orientation().ok()
+    // PNG çözücüsü de `IDAT` sonrasındaki `eXIf` parçasını görmüyor; bu
+    // yüzden `png_yonelimi` bütün parçaları kopyalamadan tarıyor.
+    let yonelim = match mime {
+        "image/webp" => webp_yonelimi(bytes),
+        "image/png" => png_yonelimi(bytes),
+        _ => cozucu.orientation().ok(),
     };
 
     let mut gorsel = DynamicImage::from_decoder(cozucu)?;
     gorsel.apply_orientation(yonelim.unwrap_or(Orientation::NoTransforms));
     Ok(gorsel)
+}
+
+/// PNG'nin standart `eXIf` parçasını `IDAT` öncesi veya sonrasında (trailing)
+/// kopyalamadan bulup yönelimi okur.
+///
+/// Eski metin parçalarındaki (`tEXt`/`zTXt`/`iTXt`) EXIF profilleri bilinçli
+/// olarak okunmaz (gerekçe modül dokümanındaki "EXIF yönelimi" bölümünde).
+/// Dosyaya sığmayan bir boy iddiası ya da bozuk parça hiçbir zaman yüklemeyi
+/// reddetmez; yalnızca `None` döner.
+fn png_yonelimi(bytes: &[u8]) -> Option<Orientation> {
+    const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    let mut kalan = bytes.strip_prefix(PNG_SIGNATURE)?;
+    while let Some((baslik, rest)) = kalan.split_first_chunk::<8>() {
+        let [l0, l1, l2, l3, a, b, c, d] = *baslik;
+        let boy = usize::try_from(u32::from_be_bytes([l0, l1, l2, l3])).ok()?;
+        let veri = rest.get(..boy)?;
+        let ad = [a, b, c, d];
+        if &ad == b"eXIf" {
+            let tiff = veri.strip_prefix(b"Exif\0\0").unwrap_or(veri);
+            if let Some(yonelim) = Orientation::from_exif_chunk(tiff) {
+                return Some(yonelim);
+            }
+        }
+        if &ad == b"IEND" {
+            break;
+        }
+        // 4 baytlık CRC parçasını atla.
+        kalan = boy.checked_add(4).and_then(|adim| rest.get(adim..))?;
+    }
+    None
 }
 
 /// WebP'nin `EXIF` parçasını kopyalamadan bulup yönelimi okur.
