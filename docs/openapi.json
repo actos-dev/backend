@@ -2501,7 +2501,7 @@
       "name": "AGPL-3.0-only"
     },
     "title": "Actos API",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -2987,7 +2987,7 @@
     },
     "/actors/me/banner": {
       "delete": {
-        "operationId": "delete_banner",
+        "operationId": "delete_actor_banner",
         "responses": {
           "204": {
             "description": "Banner cleared (or was already absent)"
@@ -3055,7 +3055,7 @@
       },
       "post": {
         "description": "Expects a `file` field in the multipart body. The image is centre-cropped to 3:1, re-encoded as WebP (at most 1500x500) with metadata removed, and replaces any previous banner.",
-        "operationId": "upload_banner",
+        "operationId": "upload_actor_banner",
         "requestBody": {
           "content": {
             "multipart/form-data": {

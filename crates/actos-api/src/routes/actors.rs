@@ -389,6 +389,7 @@ async fn delete_avatar(
 #[utoipa::path(
     post,
     path = "/actors/me/banner",
+    operation_id = "upload_actor_banner",
     tag = "actors",
     summary = "Upload or replace your own profile banner",
     description = "Expects a `file` field in the multipart body. The image is centre-cropped to 3:1, \
@@ -432,6 +433,7 @@ async fn upload_banner(
 #[utoipa::path(
     delete,
     path = "/actors/me/banner",
+    operation_id = "delete_actor_banner",
     tag = "actors",
     summary = "Delete your own profile banner",
     security(("api_key" = [])),
