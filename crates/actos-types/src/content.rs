@@ -62,7 +62,7 @@ pub struct CommunityRefSummary {
 /// **This is a reference resolved at read time, never a stored copy**
 /// (COMMUNITY_PLAN.md §8): the cross-post row keeps only the source's id, so
 /// an edit, a delete, or a move behind a private door all take effect
-/// immediately. The five fields here are everything the card needs.
+/// immediately. The fields here are everything the card needs.
 ///
 /// ## `None` in [`ContentSummary::cross_post`] is the tombstone
 ///
@@ -80,6 +80,18 @@ pub struct CrossPostPreviewSummary {
     /// Resolved from the source; the cross-post row stores no title of its
     /// own. `None` is a legitimate title on the source, not a tombstone.
     pub title: Option<String>,
+    /// Resolved source body. Defaults to empty when decoding responses from
+    /// older servers.
+    #[serde(default)]
+    pub body: String,
+    /// `"markdown"` or `"plain"`. Defaults to empty when decoding responses
+    /// from older servers.
+    #[serde(default)]
+    pub body_format: String,
+    /// Attachments belonging to the source content, loaded in bulk for list
+    /// endpoints.
+    #[serde(default)]
+    pub attachments: Vec<crate::upload::UploadResponse>,
     pub author: ActorSummary,
     pub community: Option<CommunityRefSummary>,
 }

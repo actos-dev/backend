@@ -1073,10 +1073,25 @@
         "type": "object"
       },
       "CrossPostPreviewSummary": {
-        "description": "The source a cross-post points at, resolved for the requesting reader.\n\n**This is a reference resolved at read time, never a stored copy**\n(COMMUNITY_PLAN.md §8): the cross-post row keeps only the source's id, so\nan edit, a delete, or a move behind a private door all take effect\nimmediately. The five fields here are everything the card needs.\n\n## `None` in [`ContentSummary::cross_post`] is the tombstone\n\nWhen [`ContentSummary::is_cross_post`] is `true` and `cross_post` is\n`None`, the source is unreachable for this reader. There are exactly two\ncauses — it was deleted, or it lives in a community the reader cannot see\n— and they are **deliberately undifferentiated**: disclosing the reason\nwould leak the existence of private content. The client renders the same\nempty card in both cases (§8).",
+        "description": "The source a cross-post points at, resolved for the requesting reader.\n\n**This is a reference resolved at read time, never a stored copy**\n(COMMUNITY_PLAN.md §8): the cross-post row keeps only the source's id, so\nan edit, a delete, or a move behind a private door all take effect\nimmediately. The fields here are everything the card needs.\n\n## `None` in [`ContentSummary::cross_post`] is the tombstone\n\nWhen [`ContentSummary::is_cross_post`] is `true` and `cross_post` is\n`None`, the source is unreachable for this reader. There are exactly two\ncauses — it was deleted, or it lives in a community the reader cannot see\n— and they are **deliberately undifferentiated**: disclosing the reason\nwould leak the existence of private content. The client renders the same\nempty card in both cases (§8).",
         "properties": {
+          "attachments": {
+            "description": "Attachments belonging to the source content, loaded in bulk for list\nendpoints.",
+            "items": {
+              "$ref": "#/components/schemas/UploadResponse"
+            },
+            "type": "array"
+          },
           "author": {
             "$ref": "#/components/schemas/ActorSummary"
+          },
+          "body": {
+            "description": "Resolved source body. Defaults to empty when decoding responses from\nolder servers.",
+            "type": "string"
+          },
+          "body_format": {
+            "description": "`\"markdown\"` or `\"plain\"`. Defaults to empty when decoding responses\nfrom older servers.",
+            "type": "string"
           },
           "community": {
             "oneOf": [
