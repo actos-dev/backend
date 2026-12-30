@@ -6,10 +6,16 @@
 
 use std::sync::{Arc, OnceLock};
 
-use axum::{Json, http::header, response::IntoResponse};
+use actos_core::{attachment, community, content, media, text};
+use actos_types::limits::{
+    CommunityLimits, ContentLimits, LimitsResponse, MediaLimits, ProfileLimits, TagLimits,
+};
+use axum::{Json, extract::State, http::header, response::IntoResponse};
 use serde::Serialize;
 use serde_json::Value;
 use utoipa::ToSchema;
+
+use crate::state::AppState;
 
 #[derive(Debug, Serialize, ToSchema)]
 struct Version {
@@ -37,6 +43,64 @@ pub async fn version() -> impl IntoResponse {
         git_sha: env!("ACTOS_GIT_SHA"),
         api_version: "v1",
     })
+}
+
+/// `GET /limits` → `200`. Public, cacheable validation and upload limits
+/// derived directly from the constants and configuration enforced by the API.
+#[utoipa::path(
+    get,
+    path = "/limits",
+    tag = "meta",
+    summary = "Validation and upload limits",
+    description = "Public, cacheable source of truth for text lengths, tag rules, \
+        community limits, image count, max bytes per image, and accepted MIME types. \
+        Exempt from authentication and rate limiting.",
+    responses(
+        (status = 200, description = "Active validation and upload limits", body = LimitsResponse),
+    )
+)]
+pub async fn limits(State(state): State<AppState>) -> impl IntoResponse {
+    let body = LimitsResponse {
+        tags: TagLimits {
+            max_per_post: content::MAX_TAGS_PER_POST,
+            min_length: text::TAG_NAME_MIN,
+            max_length: text::TAG_NAME_MAX,
+            pattern: text::tag_name_pattern(),
+        },
+        content: ContentLimits {
+            title_max_length: text::TITLE_MAX,
+            body_max_length: text::BODY_MAX,
+        },
+        profile: ProfileLimits {
+            username_min_length: text::USERNAME_MIN,
+            username_max_length: text::USERNAME_MAX,
+            username_pattern: text::username_pattern(),
+            display_name_max_length: text::DISPLAY_NAME_MAX,
+            bio_max_length: text::BIO_MAX,
+        },
+        community: CommunityLimits {
+            name_min_length: text::USERNAME_MIN,
+            name_max_length: text::USERNAME_MAX,
+            name_pattern: text::username_pattern(),
+            description_max_length: community::DESCRIPTION_MAX,
+            max_per_owner: usize::try_from(community::MAX_COMMUNITIES_PER_OWNER).unwrap_or(0),
+        },
+        media: MediaLimits {
+            max_images_per_content: attachment::MAX_ATTACHMENTS_PER_CONTENT,
+            max_bytes_per_image: state.config().server.max_upload_bytes,
+            allowed_image_types: media::ALLOWED_MIME_TYPES
+                .iter()
+                .map(|m| (*m).to_owned())
+                .collect(),
+            max_dimension_px: media::MAX_DIMENSION,
+            max_pixels: media::MAX_PIXELS,
+        },
+    };
+
+    (
+        [(header::CACHE_CONTROL, "public, max-age=3600")],
+        Json(body),
+    )
 }
 
 // --- `GET /docs/agent` (Faz 16, ikinci yarı) --------------------------------

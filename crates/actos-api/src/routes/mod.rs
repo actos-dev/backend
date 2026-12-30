@@ -172,6 +172,7 @@ pub fn router(max_upload_bytes: usize) -> Router<AppState> {
         .routes(routes!(health::live))
         .routes(routes!(health::ready))
         .routes(routes!(meta::version))
+        .routes(routes!(meta::limits))
         .routes(routes!(meta::agent_docs))
         .merge(legal::router())
         .merge(auth::router())
